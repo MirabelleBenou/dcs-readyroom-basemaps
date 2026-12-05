@@ -11,6 +11,11 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
+## Unreleased
+
+**Syria reaches the edge of the game's F10 map**
+- The Syria extent is now the real limit of the F10 map, a rectangle of the game's grid: it grows from about 895,000 to 1,375,000 km² and reaches further on every side, from Alexandria and the whole north of the Sinai to the east of Rhodes. The Greece extract joins the theatre's list. GermanyCW and Caucasus do not change.
+
 ## BM-V0.2.5 — 2026-11-26
 
 **Release tags start with BM-V**

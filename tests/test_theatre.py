@@ -71,8 +71,8 @@ def test_le_theatre_d_essai():
 TROIS_THEATRES = {
     "syria": (
         ["asia/syria", "africa/egypt", "asia/gcc-states", "asia/iraq", "asia/israel-and-palestine", "asia/jordan",
-         "asia/lebanon", "europe/cyprus", "europe/turkey"],
-        (890000, 900000),
+         "asia/lebanon", "europe/cyprus", "europe/greece", "europe/turkey"],
+        (1370000, 1380000),
         [(39.9547, 38.0120), (32.5615, 37.9777), (35.0121, 31.2084)]),      # Gulechoba, Konya, Nevatim
     "germanycw": (
         ["europe/germany", "europe/belgium", "europe/czech-republic", "europe/denmark", "europe/france/alsace",
