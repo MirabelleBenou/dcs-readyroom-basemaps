@@ -109,7 +109,7 @@ def test_redirection_d_extrait_suivie(vers):
     assert redirige_extrait("https://exemple.invalid/a.osm", vers) is not None
 
 
-@pytest.mark.parametrize("vers,mot", [("http://miroir.invalid/b.osm", "HTTPS"), ("ftp://miroir.invalid/b.osm", "HTTPS"),
+@pytest.mark.parametrize("vers,mot", [("ftp://miroir.invalid/b.osm", "HTTPS"),
                                       ("https://miroir.invalid:8443/b.osm", "port"),
                                       ("https://exemple.invalid:8443/b.osm", "port"),
                                       ("https://moi@miroir.invalid/b.osm", "identifiants"),
@@ -157,3 +157,38 @@ def test_la_ligne_de_journal_de_theatre(espace, monkeypatch, jeu):    # noqa: F8
                    progres=Progres(ecrire=lignes.append, intervalle=60), journal=lambda *a: None, ouvrir=ouvrir)
     assert "progression : extraits OpenStreetMap : mini.osm servi par miroir.invalid" in lignes
     assert all("http" not in l for l in lignes)
+
+
+# ---- un miroir en HTTP : retenté en HTTPS chez lui
+def test_redirection_http_reecrite_en_https():
+    r = redirige_extrait("https://exemple.invalid/a.osm", "http://miroir.invalid/pub/x.osm.pbf")
+    assert r.full_url == "https://miroir.invalid/pub/x.osm.pbf"
+
+
+def test_redirection_http_reecriture_sans_port_ni_fragment():
+    r = redirige_extrait("https://exemple.invalid/a.osm", "http://miroir.invalid:8080/pub/x.osm.pbf?a=1#f")
+    assert r.full_url == "https://miroir.invalid/pub/x.osm.pbf?a=1"
+
+
+def test_redirection_http_avec_identifiants_refusee_en_nommant_l_hote():
+    with pytest.raises(urllib.error.URLError, match="miroir.invalid"):
+        redirige_extrait("https://exemple.invalid/a.osm", "http://u:p@miroir.invalid/x")
+
+
+def test_redirection_autre_schema_refusee_en_nommant_l_hote():
+    with pytest.raises(urllib.error.URLError, match="miroir.invalid"):
+        redirige_extrait("https://exemple.invalid/a.osm", "ftp://miroir.invalid/x")
+
+
+def test_miroir_http_sans_reponse_https_nomme_l_hote(monkeypatch):
+    class Ouvreur:
+        def __init__(self, gestionnaire):
+            self.g = gestionnaire
+
+        def open(self, req, timeout=None):
+            self.g.redirect_request(req, None, 302, "Found", {}, "http://miroir.invalid/pub/x.osm.pbf")
+            raise OSError("connexion refusée")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda g: Ouvreur(g))
+    with pytest.raises(urllib.error.URLError, match="le miroir miroir.invalid ne répond pas en HTTPS"):
+        th.ouvrir_extrait(urllib.request.Request("https://exemple.invalid/a.osm"))

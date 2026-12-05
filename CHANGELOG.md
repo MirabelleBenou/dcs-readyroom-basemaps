@@ -11,6 +11,11 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
+## Unreleased
+
+**Mirrors over plain HTTP**
+- An OpenStreetMap extract redirected to a mirror over plain HTTP is now fetched over HTTPS from the same mirror and path; if the mirror does not answer over HTTPS, the build stops with a message that names it.
+
 ## BM-V0.3.0 — 2026-12-05
 
 **Syria reaches the edge of the game's F10 map**

@@ -121,7 +121,7 @@ and the commit (see `FABRIQUE_COMMIT` below).
 
 Nothing is written outside these three folders and `/tmp`; the network is used for HTTPS only, towards the addresses of
 the descriptor and the Copernicus buckets, never Overpass. **The extracts** follow a redirection to a mirror on another
-host, provided it stays on HTTPS, on port 443 and without credentials in the address; any other redirection is refused. An
+host, provided it stays on HTTPS, on port 443 and without credentials in the address; any other redirection is refused. A redirection to a mirror over plain HTTP is retried over HTTPS at the same host and path; if the mirror does not answer over HTTPS, the build stops with a message that names it. An
 extract served by a mirror on another host is kept like one served by the host of its address: status 200, size equal to
 `Content-Length`, a readable header; no checksum is requested. When it happens, the log says
 `progression : extraits OpenStreetMap : <name> servi par <host>`. **The

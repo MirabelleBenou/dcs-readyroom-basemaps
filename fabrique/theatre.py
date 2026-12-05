@@ -230,13 +230,28 @@ def ouvrir_https(req, timeout=None):
 
 
 class _RedirectionExtraitHttps(urllib.request.HTTPRedirectHandler):
-    """Pour les extraits OSM : suit une redirection vers un autre hôte (un miroir), à condition qu'elle reste en HTTPS, sans
-    identifiants dans l'adresse et sur le port 443. Toute autre redirection est refusée, et le message la nomme."""
+    """Pour les extraits OSM : suit une redirection vers un autre hôte (un miroir), à condition qu'elle soit en HTTPS, sans
+    identifiants dans l'adresse et sur le port 443. Une redirection vers `http://<hôte>/<chemin>` est retentée en
+    `https://<hôte>/<chemin>` (l'hôte est retenu dans `reecrits`). Toute autre redirection est refusée, et le message la nomme."""
+
+    def __init__(self):
+        super().__init__()
+        self.reecrits = []
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         nouvelle = urllib.parse.urljoin(req.full_url, newurl)
+        reecrit = None
+        if nouvelle.startswith("http://"):
+            h = urllib.parse.urlsplit(nouvelle)
+            if "@" in h.netloc or h.username is not None or h.password is not None:
+                raise urllib.error.URLError("redirection vers une adresse avec identifiants (%s) : refusée" % (h.hostname or "?"))
+            if h.hostname:
+                reecrit = h.hostname
+                nouvelle = "https://%s%s%s" % (h.netloc.rpartition(":")[0] if h.port is not None else h.netloc, h.path,
+                                              "?" + h.query if h.query else "")
         if not nouvelle.startswith("https://"):
-            raise urllib.error.URLError("redirection vers une adresse qui n'est pas en HTTPS : refusée")
+            raise urllib.error.URLError("redirection vers une adresse qui n'est pas en HTTPS (%s) : refusée"
+                                        % (urllib.parse.urlsplit(nouvelle).hostname or "?"))
         p = urllib.parse.urlsplit(nouvelle)
         try:
             port = p.port
@@ -248,12 +263,23 @@ class _RedirectionExtraitHttps(urllib.request.HTTPRedirectHandler):
             raise urllib.error.URLError("redirection vers un autre port (%s) : refusée" % (p.hostname or "?"))
         if not p.hostname:
             raise urllib.error.URLError("redirection vers une adresse sans hôte : refusée")
-        return super().redirect_request(req, fp, code, msg, headers, nouvelle)
+        suite = super().redirect_request(req, fp, code, msg, headers, nouvelle)
+        if reecrit is not None:
+            self.reecrits.append(reecrit)
+        return suite
 
 
 def ouvrir_extrait(req, timeout=None):
-    """`urlopen` des extraits OSM : suit une redirection vers un autre hôte en HTTPS (port 443, sans identifiants)."""
-    return urllib.request.build_opener(_RedirectionExtraitHttps).open(req, timeout=timeout)
+    """`urlopen` des extraits OSM : suit une redirection vers un autre hôte en HTTPS (port 443, sans identifiants) ; une
+    redirection vers un miroir en HTTP est retentée en HTTPS chez lui, et s'il n'y répond pas, l'erreur le nomme."""
+    gestionnaire = _RedirectionExtraitHttps()
+    try:
+        return urllib.request.build_opener(gestionnaire).open(req, timeout=timeout)
+    except Exception as e:
+        if gestionnaire.reecrits:
+            raise urllib.error.URLError("le miroir %s ne répond pas en HTTPS (%s : %s)"
+                                        % (gestionnaire.reecrits[-1], type(e).__name__, e)) from e
+        raise
 
 
 def chemin_osm(cache, url):
