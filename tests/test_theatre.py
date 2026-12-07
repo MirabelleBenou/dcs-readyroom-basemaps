@@ -87,6 +87,33 @@ TROIS_THEATRES = {
         [(45.0272, 41.6290), (41.6002, 41.6096), (44.6058, 43.7917)]),      # Vaziani, Batumi, Mozdok
 }
 
+THEATRES_AJOUTES = {
+    "kola": (
+        ["russia/northwestern-fed-district", "europe/norway", "europe/sweden", "europe/finland"],
+        (508000, 519000),
+        [(24.9735, 70.0688), (30.3485, 66.9727), (18.9177, 69.6815)]),      # Banak, Alakurtti, Tromso
+    "afghanistan": (
+        ["asia/afghanistan", "asia/iran", "asia/pakistan", "asia/turkmenistan"],
+        (398000, 407000),
+        [(62.2279, 34.2079), (62.2683, 33.4078), (61.8658, 30.9728)]),      # Herat, Shindand Heliport, Zaranj
+    "sinai": (
+        ["africa/egypt", "asia/israel-and-palestine", "asia/jordan", "asia/gcc-states", "asia/lebanon", "asia/syria"],
+        (476000, 486000),
+        [(32.3354, 30.4257), (33.4128, 30.1946), (36.5407, 33.0789)]),      # Difarsuwar Airfield, Bir Hasanah, Khalkhalah Air Base
+    "marianaislands": (
+        ["australia-oceania/american-oceania"],
+        (82800, 84600),
+        [(145.2411, 14.1744), (144.6422, 13.4382), (144.8584, 13.6253)]),   # Rota Intl, Olf Orote, North West Field
+    "persiangulf": (
+        ["asia/iran", "asia/gcc-states"],
+        (381000, 389000),
+        [(55.0329, 25.876), (54.5393, 25.9096), (53.8244, 23.6508)]),       # Abu Musa Island, Sirri Island, Liwa AFB
+    "nevada": (
+        ["north-america/us/nevada", "north-america/us/california", "north-america/us/arizona", "north-america/us/utah"],
+        (121400, 124000),
+        [(-115.6764, 36.5838), (-115.3296, 35.7692), (-116.7808, 37.7989)]),  # Creech, Jean, Tonopah Test Range
+}
+
 
 def test_les_trois_theatres():
     from shapely.geometry import Point
@@ -97,6 +124,23 @@ def test_les_trois_theatres():
                    "osm": ["https://download.geofabrik.de/%s-latest.osm.pbf" % c for c in chemins]}
         with open(os.path.join(RACINE, "theatres", nom + ".json"), encoding="utf-8") as f:
             assert {k: v for k, v in json.load(f).items() if k != "exclusions"} == attendu
+        d = charger_descripteur(nom)
+        assert d.bloc_zoom == 8
+        assert d.em_wgs.geom_type == "Polygon"
+        assert s_min <= surface_km2(d.em_wgs) <= s_max
+        for lon, lat in aerodromes:
+            assert d.em_wgs.contains(Point(lon, lat))
+
+
+def test_les_theatres_ajoutes():
+    from shapely.geometry import Point
+    from fabrique.emprise import surface_km2
+    for nom in ("kola", "afghanistan", "sinai", "marianaislands", "persiangulf", "nevada"):
+        chemins, (s_min, s_max), aerodromes = THEATRES_AJOUTES[nom]
+        attendu = {"nom": nom, "emprise": "zones/%s.geojson" % nom,
+                   "osm": ["https://download.geofabrik.de/%s-latest.osm.pbf" % c for c in chemins]}
+        with open(os.path.join(RACINE, "theatres", nom + ".json"), encoding="utf-8") as f:
+            assert json.load(f) == attendu
         d = charger_descripteur(nom)
         assert d.bloc_zoom == 8
         assert d.em_wgs.geom_type == "Polygon"
