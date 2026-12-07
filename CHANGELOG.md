@@ -11,7 +11,7 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
-## Unreleased
+## BM-V0.4.0 — 2026-12-07
 
 ### Added
 - `theatres/kola.json`, `theatres/afghanistan.json`, `theatres/sinai.json`, `theatres/marianaislands.json`, `theatres/persiangulf.json`, `theatres/nevada.json`: six more DCS World theatres, with their extents (`zones/`) and the Geofabrik extracts that cover them.
