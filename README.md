@@ -100,6 +100,8 @@ is refused):
 
 `theatres/kola.json`, `theatres/afghanistan.json`, `theatres/sinai.json`, `theatres/marianaislands.json`, `theatres/persiangulf.json` and `theatres/nevada.json` are six more DCS World theatres. Their extent, `zones/<name>.geojson`, is the convex hull of the theatre's airfields (pydcs 1.0.0) widened by 50 km; it can be replaced by the real edge of the game's F10 map once that edge is measured. Each descriptor lists, main country first, every Geofabrik extract whose country reaches into that extent.
 
+`theatres/normandy.json` and `theatres/thechannel.json` are two more, built the same way. France is listed by Geofabrik's regional extracts, as in `theatres/germanycw.json`, and the United Kingdom by its England extract.
+
 Run it with `python -B` (or `PYTHONDONTWRITEBYTECODE=1`): Python would otherwise try to write `__pycache__` folders into
 the code tree, which a locked-down container keeps read-only.
 

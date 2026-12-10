@@ -112,6 +112,17 @@ THEATRES_AJOUTES = {
         ["north-america/us/nevada", "north-america/us/california", "north-america/us/arizona", "north-america/us/utah"],
         (121400, 124000),
         [(-115.6764, 36.5838), (-115.3296, 35.7692), (-116.7808, 37.7989)]),  # Creech, Jean, Tonopah Test Range
+    "normandy": (
+        ["europe/france/basse-normandie", "europe/france/bretagne", "europe/france/centre", "europe/france/haute-normandie",
+         "europe/france/ile-de-france", "europe/france/nord-pas-de-calais", "europe/france/pays-de-la-loire",
+         "europe/france/picardie", "europe/belgium", "europe/guernsey-jersey", "europe/united-kingdom/england"],
+        (169400, 173000),
+        [(-0.9571, 49.3905), (2.0354, 49.0933), (-1.1108, 50.6785)]),       # Saint Pierre du Mont, Cormeilles-en-Vexin, Bembridg
+    "thechannel": (
+        ["europe/united-kingdom/england", "europe/belgium", "europe/france/haute-normandie",
+         "europe/france/nord-pas-de-calais", "europe/france/picardie"],
+        (43400, 44300),
+        [(1.8319, 50.1435), (1.017, 51.0807), (0.0311, 51.3267)]),          # Abbeville Drucat, Lympne, Biggin Hill
 }
 
 
@@ -135,7 +146,7 @@ def test_les_trois_theatres():
 def test_les_theatres_ajoutes():
     from shapely.geometry import Point
     from fabrique.emprise import surface_km2
-    for nom in ("kola", "afghanistan", "sinai", "marianaislands", "persiangulf", "nevada"):
+    for nom in ("kola", "afghanistan", "sinai", "marianaislands", "persiangulf", "nevada", "normandy", "thechannel"):
         chemins, (s_min, s_max), aerodromes = THEATRES_AJOUTES[nom]
         attendu = {"nom": nom, "emprise": "zones/%s.geojson" % nom,
                    "osm": ["https://download.geofabrik.de/%s-latest.osm.pbf" % c for c in chemins]}
