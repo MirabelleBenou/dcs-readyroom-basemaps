@@ -11,7 +11,7 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
-## Unreleased
+## BM-V0.5.0 — 2026-12-10
 
 ### Added
 - `theatres/normandy.json`, `theatres/thechannel.json`: two more DCS World theatres, with their extents (`zones/`) and the Geofabrik extracts that cover them.
