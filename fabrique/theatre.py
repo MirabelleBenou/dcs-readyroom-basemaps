@@ -25,9 +25,10 @@ import urllib.request
 
 import osmium
 
+from . import dcs as dcsmod
 from . import fabriquer as fab
 from . import grille as mgrs
-from . import manifeste, verifier as ver
+from . import manifeste, reliefdcs, verifier as ver
 from .emprise import lire_emprise
 from .progres import Progres
 from .sources import USER_AGENT, preparer_dalles, sha256_fichier
@@ -37,7 +38,7 @@ NOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 EXTENSIONS = (".osm.pbf", ".osm.gz", ".osm")
 FICHIER_URL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-CLES = ("nom", "emprise", "osm", "bloc_zoom", "exclusions")
+CLES = ("nom", "emprise", "osm", "bloc_zoom", "exclusions", "dcs")
 CLES_OBLIGATOIRES = ("nom", "emprise", "osm")
 
 
@@ -46,10 +47,11 @@ class TheatreErreur(RuntimeError):
 
 
 class Descripteur:
-    def __init__(self, nom, emprise_relative, emprise, osm, bloc_zoom, em_wgs, exclusions=None):
+    def __init__(self, nom, emprise_relative, emprise, osm, bloc_zoom, em_wgs, exclusions=None, dcs=None):
         self.nom, self.emprise_relative, self.emprise = nom, emprise_relative, emprise
         self.osm, self.bloc_zoom, self.em_wgs = osm, bloc_zoom, em_wgs
         self.exclusions = exclusions            # la clé `exclusions`, validée ; None si le descripteur n'en a pas
+        self.dcs = dcs                          # la clé `dcs`, validée ; None si le théâtre se dessine depuis OpenStreetMap
 
 
 def nom_fichier_url(url):
@@ -138,6 +140,57 @@ def valider_exclusions(x):
     return x
 
 
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+CLES_DCS = ("edition", "relief_sha256", "villes_controle")
+
+
+def _valider_sha256(v, chemin):
+    if not isinstance(v, str) or not SHA256.fullmatch(v):
+        raise TheatreErreur("descripteur : `%s` doit être un sha256 de 64 hexadécimaux minuscules : %r" % (chemin, v))
+
+
+def valider_dcs(x):
+    """La clé `dcs` d'un descripteur : l'édition des couches du jeu (`edition` : `url` et `sha256`), le sha256 du
+    `relief.json` des tuiles du relief du jeu, et les villes de contrôle (au moins dix, distinctes). Toute clé inconnue, à
+    tout niveau, et toute valeur mal formée : `TheatreErreur` qui nomme la clé."""
+    if not isinstance(x, dict):
+        raise TheatreErreur("descripteur : `dcs` doit être un objet : %r" % (x,))
+    inconnues = sorted(set(x) - set(CLES_DCS))
+    if inconnues:
+        raise TheatreErreur("descripteur : `dcs` : clé inconnue : %s" % ", ".join(inconnues))
+    manquantes = [c for c in CLES_DCS if c not in x]
+    if manquantes:
+        raise TheatreErreur("descripteur : `dcs` : clé manquante : %s" % ", ".join(manquantes))
+    ed = x["edition"]
+    if not isinstance(ed, dict):
+        raise TheatreErreur("descripteur : `dcs.edition` doit être un objet : %r" % (ed,))
+    inconnues = sorted(set(ed) - {"url", "sha256"})
+    if inconnues:
+        raise TheatreErreur("descripteur : `dcs.edition` : clé inconnue : %s" % ", ".join(inconnues))
+    manquantes = [c for c in ("url", "sha256") if c not in ed]
+    if manquantes:
+        raise TheatreErreur("descripteur : `dcs.edition` : clé manquante : %s" % ", ".join(manquantes))
+    url = ed["url"]
+    if not isinstance(url, str) or not url.startswith("https://github.com/") or not url.endswith(".zip"):
+        raise TheatreErreur("descripteur : `dcs.edition.url` doit être une adresse https://github.com/ qui finit en .zip : %r" % (url,))
+    p = urllib.parse.urlsplit(url)
+    if p.username is not None or p.password is not None or "@" in p.netloc or p.query or p.fragment or "?" in url or "#" in url \
+            or re.search(r"\s", url) or not FICHIER_URL.fullmatch(nom_fichier_url(url)):
+        raise TheatreErreur("descripteur : `dcs.edition.url` refusée (ni identifiants, ni paramètres, ni ancre, nom de fichier "
+                            "utilisable) : %r" % (url,))
+    _valider_sha256(ed["sha256"], "dcs.edition.sha256")
+    _valider_sha256(x["relief_sha256"], "dcs.relief_sha256")
+    v = x["villes_controle"]
+    if not isinstance(v, list) or not all(isinstance(n, str) and n.strip() for n in v):
+        raise TheatreErreur("descripteur : `dcs.villes_controle` doit être une liste de textes non vides : %r" % (v,))
+    if len(set(v)) != len(v):
+        raise TheatreErreur("descripteur : `dcs.villes_controle` porte deux fois la même ville")
+    if len(v) < dcsmod.VILLES_CONTROLE_MIN:
+        raise TheatreErreur("descripteur : `dcs.villes_controle` doit porter au moins %d villes distinctes (%d données)"
+                            % (dcsmod.VILLES_CONTROLE_MIN, len(v)))
+    return x
+
+
 def charger_descripteur(nom, racine=RACINE):
     """Lit et valide `theatres/<nom>.json` (clés exactes, adresses HTTPS, emprise sous `zones/` lisible, hémisphère nord).
     Rend un `Descripteur`. Toute faute : `TheatreErreur`, avant que rien ne soit écrit."""
@@ -181,12 +234,13 @@ def charger_descripteur(nom, racine=RACINE):
         raise TheatreErreur("descripteur : `bloc_zoom` doit être un entier de %d à %d : %r"
                             % (fab.BLOC_ZOOM_MIN, fab.BLOC_ZOOM_MAX, bz))
     exclusions = valider_exclusions(d["exclusions"]) if "exclusions" in d else None
+    dcs = valider_dcs(d["dcs"]) if "dcs" in d else None
     try:
         em_wgs = lire_emprise(emprise)
         mgrs.verifier_hemisphere(em_wgs)
     except Exception as e:
         raise TheatreErreur("descripteur : emprise inutilisable (%s)" % e)
-    return Descripteur(nom, rel, emprise, list(osm), bz, em_wgs, exclusions)
+    return Descripteur(nom, rel, emprise, list(osm), bz, em_wgs, exclusions, dcs)
 
 
 def lister_descripteurs(racine=RACINE):
@@ -350,6 +404,53 @@ def obtenir_osm(url, cache, ouvrir=ouvrir_https, signaler=None):
     return destination
 
 
+def chemin_edition(cache, url, sha256):
+    """`dcs/<16 premiers hexadécimaux du sha256 de l'édition>-<nom de fichier de l'adresse>` sous le cache."""
+    return os.path.join(cache, "dcs", "%s-%s" % (sha256[:16], nom_fichier_url(url)))
+
+
+def obtenir_edition(url, sha256, cache, ouvrir=ouvrir_https):
+    """L'archive de l'édition des couches du jeu dans le cache, dont le sha256 est celui du descripteur. Présente au bon
+    sha256 : rendue sans toucher le réseau (au mauvais : retirée, et retéléchargée). Absente : téléchargée en HTTPS dans un
+    `.part` du même dossier (code 200, taille égale à Content-Length s'il y en a une), son sha256 comparé AVANT tout usage
+    (refus sinon, et le `.part` effacé), puis placée par `os.replace`. Une redirection vers un autre hôte (le stockage de
+    GitHub) se suit comme pour les extraits : le sha256 tient lieu de contrôle. `file://` passe de même (essais)."""
+    destination = chemin_edition(cache, url, sha256)
+    nom = nom_fichier_url(url)
+    if os.path.isfile(destination):
+        if dcsmod.sha256_fichier(destination) == sha256:
+            return destination
+        os.remove(destination)
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    part = destination + ".part"
+    ouvrir_donnees = ouvrir_extrait if ouvrir is ouvrir_https else ouvrir
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        h = hashlib.sha256()
+        with ouvrir_donnees(req, timeout=300) as r:
+            code = getattr(r, "status", None)
+            if code not in (None, 200):
+                raise TheatreErreur("édition %s : HTTP %s" % (nom, code))
+            attendu = r.headers.get("Content-Length")
+            with open(part, "wb") as f:
+                for bloc in iter(lambda: r.read(1 << 20), b""):
+                    f.write(bloc)
+                    h.update(bloc)
+        if attendu is not None and os.path.getsize(part) != int(attendu):
+            raise TheatreErreur("édition %s : réponse tronquée (%d octets sur %s)" % (nom, os.path.getsize(part), attendu))
+        if h.hexdigest() != sha256:
+            raise TheatreErreur("édition %s : sha256 %s, celui du descripteur est %s : refusée" % (nom, h.hexdigest(), sha256))
+        os.replace(part, destination)
+    except TheatreErreur:
+        raise
+    except Exception as e:
+        raise TheatreErreur("édition %s : téléchargement impossible (%s : %s)" % (nom, type(e).__name__, e))
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return destination
+
+
 # ---------------------------------------------------------------------- la fabrication
 def vider(dossier):
     """Vide le dossier (le dossier lui-même reste) ; ne suit aucun lien."""
@@ -380,9 +481,31 @@ def commit_a_ecrire(environ):
     return commit
 
 
-def verifier_avant_d_ecrire(desc_nom, sortie, travail, cache, environ, racine):
+def verifier_relief_dcs(desc, relief_dcs):
+    """`--relief-dcs` : obligatoire si le descripteur porte `dcs`, refusée sinon ; le dossier porte un `relief.json` valide
+    dont le sha256 est `relief_sha256` du descripteur."""
+    if desc.dcs is None:
+        if relief_dcs is not None:
+            raise TheatreErreur("--relief-dcs est refusée : le descripteur ne porte pas `dcs`")
+        return
+    if relief_dcs is None:
+        raise TheatreErreur("--relief-dcs est obligatoire : le descripteur porte `dcs`")
+    if not os.path.isdir(relief_dcs):
+        raise TheatreErreur("--relief-dcs n'existe pas (ou n'est pas un dossier) : %s" % relief_dcs)
+    try:
+        reliefdcs.lire_relief_json(relief_dcs)
+        sha = reliefdcs.sha256_relief(relief_dcs)
+    except reliefdcs.ReliefErreur as e:
+        raise TheatreErreur(str(e))
+    if sha != desc.dcs["relief_sha256"]:
+        raise TheatreErreur("--relief-dcs : le sha256 de relief.json (%s) n'est pas celui du descripteur (%s)"
+                            % (sha, desc.dcs["relief_sha256"]))
+
+
+def verifier_avant_d_ecrire(desc_nom, sortie, travail, cache, environ, racine, relief_dcs=None):
     """Tous les refus d'avant écriture. Rend (descripteur, commit à écrire)."""
     desc = charger_descripteur(desc_nom, racine)
+    verifier_relief_dcs(desc, relief_dcs)
     commit = commit_a_ecrire(environ)
     if os.path.lexists(sortie):
         raise TheatreErreur("--sortie existe déjà : %s" % sortie)
@@ -444,13 +567,15 @@ class _Temporaires:
 
 
 def theatre(nom, sortie, travail, cache, racine=RACINE, environ=None, journal=None, progres=None, ouvrir=ouvrir_https,
-            entrees_relief=None):
+            entrees_relief=None, relief_dcs=None):
     """Fabrique le théâtre `nom`. `progres` : un `Progres` (par défaut, sur la sortie standard) ; `ouvrir`,
-    `entrees_relief` : pour les essais (réseau, dalles)."""
+    `entrees_relief` : pour les essais (réseau, dalles). `relief_dcs` : le dossier des tuiles du relief du jeu, obligatoire
+    si le descripteur porte `dcs`, refusé sinon."""
     environ = os.environ if environ is None else environ
     journal = journal if journal is not None else (lambda *a: print(*a, flush=True))
     sortie, travail, cache = (os.path.abspath(p) for p in (sortie, travail, cache))
-    desc, commit = verifier_avant_d_ecrire(nom, sortie, travail, cache, environ, racine)
+    relief_dcs = os.path.abspath(relief_dcs) if relief_dcs is not None else None
+    desc, commit = verifier_avant_d_ecrire(nom, sortie, travail, cache, environ, racine, relief_dcs)
     progres = progres if progres is not None else Progres()
     try:
         with progres, _Temporaires(os.path.join(travail, "tmp")):
@@ -467,15 +592,34 @@ def theatre(nom, sortie, travail, cache, racine=RACINE, environ=None, journal=No
             for url, f in zip(desc.osm, fichiers):
                 entrees_osm.append({"adresse": url, "fichier": nom_fichier_url(url), "taille": os.path.getsize(f),
                                     "sha256": sha256_fichier(f)})
-            if entrees_relief is None:
+            plus = {} if desc.exclusions is None else {"exclusions": desc.exclusions}
+            if desc.dcs is not None:
+                # un théâtre dessiné depuis les données de DCS World : l'édition (sha256 contrôlé avant tout usage), puis le
+                # relief du jeu ; aucune dalle Copernicus
+                ed = desc.dcs["edition"]
+                progres.etape("édition des couches de DCS World : %s" % nom_fichier_url(ed["url"]))
+                archive = obtenir_edition(ed["url"], ed["sha256"], cache, ouvrir)
+                dossier_edition = os.path.join(travail, "edition")
+                os.makedirs(dossier_edition)
+                try:
+                    dcsmod.extraire(archive, dossier_edition)
+                except dcsmod.DcsErreur as e:
+                    raise TheatreErreur(str(e))
+                entrees_relief = []
+                plus["dcs"] = {"edition_dossier": dossier_edition, "relief_dossier": relief_dcs,
+                               "villes_controle": desc.dcs["villes_controle"], "url": ed["url"], "sha256": ed["sha256"],
+                               "relief_sha256": desc.dcs["relief_sha256"]}
+            elif entrees_relief is None:
                 # les dalles passent par `ouvrir` (le strict, par défaut) : aucune redirection hors HTTPS ni vers un autre
                 # hôte (`fabriquer` et `sources.py` ne changent pas : on leur donne les dalles prêtes)
                 progres.etape("dalles du relief")
                 entrees_relief = preparer_dalles(desc.em_wgs.bounds, os.path.join(cache, "relief"), ouvrir)
-            plus = {} if desc.exclusions is None else {"exclusions": desc.exclusions}
-            res = fab._fabriquer(desc.emprise, desc.em_wgs, fichiers, os.path.join(cache, "relief"), en_cours,
-                                 os.path.join(travail, "travail"), journal, entrees_relief, desc.bloc_zoom,
-                                 progres=progres, entrees_osm=entrees_osm, commit=commit, theatre=nom, **plus)
+            try:
+                res = fab._fabriquer(desc.emprise, desc.em_wgs, fichiers, os.path.join(cache, "relief"), en_cours,
+                                     os.path.join(travail, "travail"), journal, entrees_relief, desc.bloc_zoom,
+                                     progres=progres, entrees_osm=entrees_osm, commit=commit, theatre=nom, **plus)
+            except (dcsmod.DcsErreur, reliefdcs.ReliefErreur) as e:
+                raise TheatreErreur(str(e))
             fab.poser_droits(en_cours)
             progres.etape("vérification du dossier")
             ok, r = ver.controles(en_cours, journal)

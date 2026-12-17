@@ -89,7 +89,21 @@ def test_les_trois_classes_de_routes_seulement():
     for l in s["layers"]:
         if l.get("source-layer") == "routes":
             classes.add(l["filter"][2])
-    assert classes == {"secondary", "primary", "trunk", "motorway"}
+    assert classes == {"secondary", "primary", "trunk", "motorway", "inconnue"}     # `inconnue` : les données de DCS World
+
+
+def test_les_trois_ajouts_pour_les_donnees_de_dcs_world():
+    """Routes et cours d'eau de classe `inconnue` dessinés comme `primary` et `river` ; les pistes en remplissage quand la
+    géométrie est un polygone (la ligne reste pour OpenStreetMap, un filtre sur `$type`)."""
+    ls = {l["id"]: l for l in les_styles()["clair"]["layers"]}
+    assert ls["routes-inconnues"]["filter"] == ["==", ["get", "classe"], "inconnue"]
+    assert ls["routes-inconnues"]["paint"] == ls["routes-principales"]["paint"]
+    assert ls["cours-eau-inconnus"]["filter"] == ["==", ["get", "classe"], "inconnue"]
+    assert ls["cours-eau-inconnus"]["paint"] == ls["cours-eau-rivieres"]["paint"]
+    assert ls["pistes"]["type"] == "line" and ls["pistes"]["filter"] == ["==", "$type", "LineString"]
+    p = ls["pistes-surface"]
+    assert p["type"] == "fill" and p["minzoom"] == 8 and p["filter"] == ["==", "$type", "Polygon"]
+    assert p["paint"]["fill-color"] == ls["pistes"]["paint"]["line-color"] and p["source-layer"] == "pistes"
 
 
 def test_toute_couleur_hors_hex6_et_rgb_est_refusee_par_le_controle():

@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.validation import make_valid
 
 from . import bandes, bruit, merc
-from .terrain import SIGMA_COTE, SIGMA_COURBES, SIGMA_RIVAGE, Z_GRILLE, polygones_depuis_remplissage
+from .terrain import SIGMA_COTE, SIGMA_COURBES, SIGMA_RIVAGE, Z_GRILLE, polygones_depuis_remplissage, remplir_hors_terrain
 
 # bande -> (zoom de la cellule, niveau de la pyramide lu)
 PARAMS = {(5, 6): (6, 8), (7, 8): (8, 10), (9, 10): (10, 12), (11, 12): (12, 12), (13, 14): (12, 12)}
@@ -74,12 +74,20 @@ class Champs:
             d = ndimage.distance_transform_edt(en_mer) * (pas * self.sol)
             self.distance = ndimage.gaussian_filter(d.astype("float32"), SIGMA_RIVAGE, mode="nearest")
         z = np.where(en_mer, -1.0, dem).astype("float32")
+        # le relief du jeu : un NaN est hors terrain (R1324) : rien ne s'y dessine. On lisse un relief rempli, et le masque
+        # écarte les courbes qui touchent un point hors terrain. La voie Copernicus n'a jamais de NaN : rien ne change.
+        hors = np.isnan(z)
+        self.hors_terrain = hors if hors.any() else None
+        if self.hors_terrain is not None:
+            z = remplir_hors_terrain(z, hors)
         sigma = SIGMA_COURBES * 2.0 ** (nv - Z_GRILLE)
         self.terre = ndimage.gaussian_filter(z, sigma, mode="nearest") if sigma >= 0.4 else z
         self.altitude_max = float(self.terre.max())
         self.a_de_la_mer = bool(en_mer.any())
 
     def lignes(self, champ, niveau):
+        if champ is self.terre and self.hors_terrain is not None:
+            champ = np.ma.array(champ, mask=self.hors_terrain)
         gen = contourpy.contour_generator(self.xs, self.ys, champ, line_type=contourpy.LineType.Separate)
         return [np.asarray(l) for l in gen.lines(float(niveau))]
 

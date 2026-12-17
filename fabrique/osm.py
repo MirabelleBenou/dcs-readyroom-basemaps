@@ -263,10 +263,12 @@ class Lecture:
         return {c: {"ecrits": sorted(v["ecrits"]), "tus": sorted(v["tus"])} for c, v in self.noms.items()}
 
 
-def charger(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print, exclusions=None):
+def charger(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print, exclusions=None, frontieres_seules=False):
     """Première passe : range dans le magasin les entités retenues. `couvre(texte)` dit si la pile de polices écrit ce
     texte (un nom dont un caractère manque aux deux polices ne s'écrit pas). `exclusions` : la clé du même nom du
-    descripteur (ou None : rien ne change). Rend une `Lecture`."""
+    descripteur (ou None : rien ne change). `frontieres_seules` : un théâtre dessiné depuis les données de DCS World ne
+    prend à OpenStreetMap que les frontières (ni lieux, ni aires, ni routes, ni cours d'eau, ni rail, ni pistes).
+    Rend une `Lecture`."""
     lecture = Lecture()
     ex = None
     if exclusions is not None:
@@ -288,11 +290,16 @@ def charger(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print
     for i, chemin in enumerate(fichiers):
         debut = time.monotonic()
         index = os.path.join(travail, "noeuds-%d.idx" % i)
-        fp = osmium.FileProcessor(str(chemin), osmium.osm.NODE | osmium.osm.WAY | osmium.osm.AREA) \
-            .with_locations("sparse_file_array," + index).with_areas(osmium.filter.TagFilter(*FILTRE_ZONES))
+        if frontieres_seules:
+            fp = osmium.FileProcessor(str(chemin), osmium.osm.NODE | osmium.osm.WAY).with_locations("sparse_file_array," + index)
+        else:
+            fp = osmium.FileProcessor(str(chemin), osmium.osm.NODE | osmium.osm.WAY | osmium.osm.AREA) \
+                .with_locations("sparse_file_array," + index).with_areas(osmium.filter.TagFilter(*FILTRE_ZONES))
         for o in fp:
             t = o.tags
             if o.is_node():
+                if frontieres_seules:
+                    continue
                 place = t.get("place")
                 if place in LIEUX:
                     nom = nom_en_usage(t)
@@ -337,7 +344,9 @@ def charger(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print
                 ident = o.id
                 hw = t.get("highway")
                 candidates = []
-                if hw and hw.replace("_link", "") in CLASSES_ROUTE:
+                if frontieres_seules:
+                    pass
+                elif hw and hw.replace("_link", "") in CLASSES_ROUTE:
                     candidates.append(("route:%s:%d" % (hw.replace("_link", ""), hw.endswith("_link")),
                                        {"classe": hw.replace("_link", ""), "lien": 1 if hw.endswith("_link") else 0}))
                 elif t.get("waterway") in COURS_EAU:
@@ -530,11 +539,12 @@ def assembler_localites(magasin):
     return n
 
 
-def lire(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print, exclusions=None):
+def lire(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print, exclusions=None, frontieres_seules=False):
     """Toute la lecture : première passe, puis recollage. Rend la `Lecture`."""
-    lecture = charger(fichiers, magasin, emprise_merc, travail, couvre, journal, exclusions)
+    lecture = charger(fichiers, magasin, emprise_merc, travail, couvre, journal, exclusions, frontieres_seules)
     debut = time.monotonic()
     assembler_chaines(magasin)
-    assembler_localites(magasin)
+    if not frontieres_seules:
+        assembler_localites(magasin)
     lecture.recollage_s = round(time.monotonic() - debut)
     return lecture

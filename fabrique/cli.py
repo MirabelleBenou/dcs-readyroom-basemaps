@@ -26,6 +26,9 @@ def principal(argv=None):
     t.add_argument("--sortie", required=True, help="n'existe pas encore (son parent, si)")
     t.add_argument("--travail", required=True, help="existe et est vide ; vidé en sortant")
     t.add_argument("--cache", required=True, help="existe ; les extraits et les dalles s'y gardent d'une fabrication à l'autre")
+    t.add_argument("--relief-dcs", default=None, metavar="DOSSIER",
+                   help="les tuiles du relief du jeu (relief.json et elevation/{z}/{x}/{y}.png) : obligatoire si le descripteur "
+                        "porte `dcs`, refusé sinon")
 
     c = sp.add_parser("verifier", help="rejoue les contrôles sur un dossier produit")
     c.add_argument("dossier")
@@ -43,7 +46,7 @@ def principal(argv=None):
             import signal
             from .theatre import theatre
             signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))        # `finally` vide alors le dossier de travail
-            theatre(args.nom, args.sortie, args.travail, args.cache)
+            theatre(args.nom, args.sortie, args.travail, args.cache, relief_dcs=args.relief_dcs)
         else:
             from .verifier import verifier
             return 0 if verifier(args.dossier) else 1

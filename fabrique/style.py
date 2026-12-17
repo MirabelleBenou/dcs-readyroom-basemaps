@@ -100,6 +100,11 @@ def construire(palette, attributions, centre=(0.0, 0.0), zoom=9.0):
              "filter": ["==", ["get", "classe"], "river"],
              "layout": {"line-cap": "round", "line-join": "round"},
              "paint": {"line-color": P["bleu"], "line-width": larg(1.0), "line-opacity": 0.9}})
+    # les cours d'eau de classe `inconnue` (données de DCS World) : comme `river`
+    ajouter({"id": "cours-eau-inconnus", "type": "line", "source": fond, "source-layer": "cours_eau",
+             "filter": ["==", ["get", "classe"], "inconnue"],
+             "layout": {"line-cap": "round", "line-join": "round"},
+             "paint": {"line-color": P["bleu"], "line-width": larg(1.0), "line-opacity": 0.9}})
     # 8 localités : hachures et contour
     ajouter({"id": "localites", "type": "fill", "source": fond, "source-layer": "localites",
              "paint": {"fill-pattern": P["hachure"], "fill-antialias": False}})
@@ -113,6 +118,10 @@ def construire(palette, attributions, centre=(0.0, 0.0), zoom=9.0):
              "paint": {"line-color": P["brun"], "line-width": larg(0.9), "line-opacity": 0.9}})
     ajouter({"id": "routes-principales", "type": "line", "source": fond, "source-layer": "routes",
              "filter": ["==", ["get", "classe"], "primary"], "layout": cap,
+             "paint": {"line-color": P["brique"], "line-width": larg(1.6), "line-opacity": 0.9}})
+    # la classe `inconnue` (données de DCS World) : comme `primary`
+    ajouter({"id": "routes-inconnues", "type": "line", "source": fond, "source-layer": "routes",
+             "filter": ["==", ["get", "classe"], "inconnue"], "layout": cap,
              "paint": {"line-color": P["brique"], "line-width": larg(1.6), "line-opacity": 0.9}})
     for classe, ext, inte in (("trunk", 3.4, 1.4), ("motorway", 3.8, 1.8)):
         ajouter({"id": "routes-%s-trait" % classe, "type": "line", "source": fond, "source-layer": "routes",
@@ -130,8 +139,13 @@ def construire(palette, attributions, centre=(0.0, 0.0), zoom=9.0):
              "paint": {"line-pattern": P["barbule"], "line-width": 12}})
     # 11 pistes
     ajouter({"id": "pistes", "type": "line", "source": fond, "source-layer": "pistes", "minzoom": 8,
+             "filter": ["==", "$type", "LineString"],
              "layout": {"line-cap": "butt", "line-join": "miter"},
              "paint": {"line-color": P["encre"], "line-width": larg(3.0)}})
+    # (données de DCS World : les pistes sont des rectangles)
+    ajouter({"id": "pistes-surface", "type": "fill", "source": fond, "source-layer": "pistes", "minzoom": 8,
+             "filter": ["==", "$type", "Polygon"],
+             "paint": {"fill-color": P["encre"]}})
     # 12 frontières
     ajouter({"id": "frontieres", "type": "line", "source": fond, "source-layer": "frontieres",
              "layout": {"line-cap": "butt", "line-join": "round"},

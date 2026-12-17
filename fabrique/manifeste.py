@@ -75,11 +75,12 @@ def reglages():
 
 
 def construire(racine, emprise, osm_entrees, relief, polices, nom_emprise, noms=None, execution=None, commit=None,
-               theatre=None):
+               theatre=None, dcs=None):
     """Rend le manifeste (dict). `emprise` : {fichier, sha256, taille, geometrie}. `noms` : les noms écrits et tus par classe
     (le résultat de la lecture). `execution` : ce qui dépend de la machine ou du découpage (zoom pivot, durée, mémoire) :
     hors de la partie comparable. `commit` : le commit de la fabrique, donné (sinon Git le dit) ; `theatre` : le nom du
-    théâtre (`entrees.theatre`)."""
+    théâtre (`entrees.theatre`) ; `dcs` : pour un théâtre dessiné depuis les données de DCS World, l'entrée `entrees.dcs`
+    (l'édition, le relief du jeu, le seuil des forêts claires, les éléments coupés à l'emprise ; pas d'entrée Copernicus)."""
     entrees = {
         "emprise": emprise,
         "osm": osm_entrees,
@@ -88,6 +89,8 @@ def construire(racine, emprise, osm_entrees, relief, polices, nom_emprise, noms=
     }
     if theatre is not None:
         entrees["theatre"] = theatre
+    if dcs is not None:
+        entrees["dcs"] = dcs
     return {
         "fabrique_le": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fabrique": commit if commit is not None else commit_fabrique(racine),

@@ -4,6 +4,12 @@ OSM_LONG = ("Map data © OpenStreetMap contributors, available under the Open Da
             "https://www.openstreetmap.org/copyright. The vector tiles in fond.pmtiles are a Produced Work derived "
             "from this data and are made available under the ODbL.")
 OSM_COURT = "© OpenStreetMap contributors (ODbL)"
+# un théâtre dessiné depuis les données de DCS World : le jeu pour les couches et le relief, OpenStreetMap pour les frontières
+DCS_LONG = ("Map data (roads, railways, rivers, built-up areas, water, forests, runways, place names) and relief from DCS "
+            "World, © Eagle Dynamics SA. Non-commercial use only.\n"
+            "Borders: map data © OpenStreetMap contributors, available under the Open Database License (ODbL) v1.0, "
+            "https://www.openstreetmap.org/copyright.")
+DCS_COURT = "© DCS World, Eagle Dynamics SA · © OpenStreetMap contributors"
 
 
 def _copernicus_long(n):
@@ -30,9 +36,12 @@ def sources_relief(entrees_relief):
     return {e["source"] for e in entrees_relief if e.get("source") in ("glo30", "glo90")}
 
 
-def paragraphes(entrees_relief):
-    """Les paragraphes de LICENCE.txt, dans l'ordre ; une source absente du manifeste n'a pas de paragraphe."""
+def paragraphes(entrees_relief, dcs=False):
+    """Les paragraphes de LICENCE.txt, dans l'ordre ; une source absente du manifeste n'a pas de paragraphe. Un théâtre
+    dessiné depuis les données de DCS World (`dcs`) n'a ni le paragraphe d'OpenStreetMap seul ni ceux de Copernicus."""
     src = sources_relief(entrees_relief)
+    if dcs:
+        return [DCS_LONG, POLICES, CODE, CODE_DETENTEUR]
     p = [OSM_LONG]
     if "glo30" in src:
         p.append(GLO30_LONG)
@@ -42,12 +51,14 @@ def paragraphes(entrees_relief):
     return p
 
 
-def texte(entrees_relief):
-    return "\n\n".join(paragraphes(entrees_relief)) + "\n"
+def texte(entrees_relief, dcs=False):
+    return "\n\n".join(paragraphes(entrees_relief, dcs)) + "\n"
 
 
-def attributions_courtes(entrees_relief):
+def attributions_courtes(entrees_relief, dcs=False):
     """Les attributions des sources du style : {"fond": ..., "relief": ...}."""
+    if dcs:
+        return {"fond": DCS_COURT, "relief": DCS_COURT}
     src = sources_relief(entrees_relief)
     rel = []
     if "glo30" in src:

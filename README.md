@@ -168,6 +168,8 @@ takes about 17 minutes on two cores and peaks at about 600 MB. GDAL's block cach
 pixels connected to the border of the extent and holding a seed), runs in row bands: the grids are packed one bit per
 pixel and the labelling is done band by band, so the output is byte-identical to the previous whole-grid computation.
 
+A theatre can be drawn from DCS World data instead: its descriptor then has a `dcs` key naming an edition of map layers taken from the game (a `.zip` with its sha256) and the sha256 of the game's relief tiles, given with `--relief-dcs <folder>`. Borders still come from OpenStreetMap; nothing comes from Copernicus. A basemap built this way is for non-commercial use only.
+
 ## The produced folder
 
 | file | content |
@@ -231,6 +233,7 @@ The workflow checks all of it, creates the release with its files, publishes it 
 
 ## Sources and licences
 
+* Theatres built from DCS World data: map data and relief © Eagle Dynamics SA, non-commercial use only; borders from OpenStreetMap as below.
 * Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) v1.0,
   https://www.openstreetmap.org/copyright. The vector tiles are a Produced Work made available under the ODbL.
 * Relief produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018

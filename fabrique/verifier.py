@@ -261,7 +261,18 @@ def controles(dossier, journal=print):
     with open(os.path.join(dossier, "LICENCE.txt"), encoding="utf-8") as f:
         paras = [p for p in f.read().split("\n\n") if p.strip()]
     paras = [p.strip() for p in paras]
-    attendus = licence.paragraphes(m["entrees"]["relief"])
+    dcs = "dcs" in m["entrees"]                   # un théâtre dessiné depuis les données de DCS World (règle 9 du lot)
+    if dcs:
+        d = m["entrees"]["dcs"]
+        if m["entrees"]["relief"]:
+            echec("un théâtre dessiné depuis les données de DCS World n'a aucune entrée Copernicus au manifeste")
+        for cle, v in (("edition.sha256", (d.get("edition") or {}).get("sha256")), ("relief_sha256", d.get("relief_sha256"))):
+            if not (isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)):
+                echec("manifeste.json : entrees.dcs.%s n'est pas un sha256 : %r" % (cle, v))
+        for cle in ("seuil_foret_claire", "coupes_a_l_emprise"):
+            if cle not in d:
+                echec("manifeste.json : entrees.dcs.%s absent" % cle)
+    attendus = licence.paragraphes(m["entrees"]["relief"], dcs)
     for a in attendus:
         if a not in paras:
             echec("paragraphe absent de LICENCE.txt : %s…" % a[:60])
@@ -270,7 +281,7 @@ def controles(dossier, journal=print):
         echec("LICENCE.txt porte le paragraphe GLO-90 sans dalle GLO-90 au manifeste")
     if "glo30" not in src and licence.GLO30_LONG in paras:
         echec("LICENCE.txt porte le paragraphe GLO-30 sans dalle GLO-30 au manifeste")
-    att = licence.attributions_courtes(m["entrees"]["relief"])
+    att = licence.attributions_courtes(m["entrees"]["relief"], dcs)
     sts = {}
     for t in ("clair", "sombre"):
         with open(os.path.join(dossier, "style-%s.json" % t), encoding="utf-8") as f:

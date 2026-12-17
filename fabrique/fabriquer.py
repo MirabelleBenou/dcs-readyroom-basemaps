@@ -18,8 +18,8 @@ import shapely
 from pmtiles.tile import TileType
 from shapely.geometry import box
 
-from . import bandes, couches, derive, glyphes, grille as mgrs, licence, magasin as mag, manifeste, merc, mvt, osm, \
-    reliefpm, sprite, style, terrain
+from . import bandes, couches, dcs as dcsmod, derive, glyphes, grille as mgrs, licence, magasin as mag, manifeste, merc, mvt, \
+    osm, reliefdcs, reliefpm, sprite, style, terrain
 from .emprise import lire_emprise
 from .progres import Muet
 from .sources import preparer_dalles
@@ -196,7 +196,7 @@ def blocs_du_pivot(pz, em):
 
 
 def fabriquer(chemin_emprise, fichiers_osm, cache_relief, sortie, journal=print, entrees_relief=None,
-              bloc_zoom=BLOC_ZOOM_DEFAUT, progres=None):
+              bloc_zoom=BLOC_ZOOM_DEFAUT, progres=None, dcs=None):
     """Fabrique le dossier de sortie. `entrees_relief` (tests) remplace le choix et le téléchargement des dalles.
     `progres` (un `progres.Progres`) dit l'avancement ; par défaut, rien.
 
@@ -216,7 +216,7 @@ def fabriquer(chemin_emprise, fichiers_osm, cache_relief, sortie, journal=print,
     travail = tempfile.mkdtemp(prefix=base + ".travail-", dir=parent)
     try:
         res = _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail, journal, entrees_relief,
-                         bloc_zoom, progres=progres)
+                         bloc_zoom, progres=progres, dcs=dcs)
         poser_droits(tmp)
         os.replace(tmp, sortie)          # sur un dossier vide qui existe déjà, le rename le remplace : jamais de rmtree
         tmp = None
@@ -228,11 +228,14 @@ def fabriquer(chemin_emprise, fichiers_osm, cache_relief, sortie, journal=print,
 
 
 def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail, journal, entrees_relief, bloc_zoom,
-               progres=None, entrees_osm=None, commit=None, theatre=None, exclusions=None):
+               progres=None, entrees_osm=None, commit=None, theatre=None, exclusions=None, dcs=None):
     """Le travail : écrit le dossier dans `tmp`, avec ses fichiers temporaires dans `travail`.
     `entrees_osm` : les entrées OSM du manifeste (par défaut : les fichiers eux-mêmes) ; `commit` : le commit de la
     fabrique, s'il est donné (sinon Git le dit) ; `theatre` : le nom du théâtre, au manifeste ;
-    `exclusions` : la clé du même nom du descripteur du théâtre, pour la lecture d'OpenStreetMap."""
+    `exclusions` : la clé du même nom du descripteur du théâtre, pour la lecture d'OpenStreetMap.
+    `dcs` : un théâtre dessiné depuis les données de DCS World ({edition_dossier, relief_dossier, villes_controle, url,
+    sha256, relief_sha256}) : l'édition extraite et le dossier des tuiles du relief du jeu remplacent OpenStreetMap (sauf les
+    frontières) et les dalles Copernicus."""
     mvt.REPRISES.clear()
     chrono = Chrono(journal)
     progres = progres if progres is not None else Muet()
@@ -240,22 +243,38 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
     shapely.prepare(em)
     lon0, lat0, lon1, lat1 = em_wgs.bounds
     # --- sources
-    progres.etape("dalles du relief")
-    if entrees_relief is None:
-        entrees_relief = preparer_dalles((lon0, lat0, lon1, lat1), cache_relief)
-    chrono.etape("dalles du relief (%d)" % len(entrees_relief))
+    if dcs is not None:
+        entrees_relief = []                       # ni dalle ni Copernicus
+        chrono.etape("relief du jeu : aucune dalle à télécharger")
+    else:
+        progres.etape("dalles du relief")
+        if entrees_relief is None:
+            entrees_relief = preparer_dalles((lon0, lat0, lon1, lat1), cache_relief)
+        chrono.etape("dalles du relief (%d)" % len(entrees_relief))
     dossier_polices = os.path.join(RACINE, "polices")
     polices = glyphes.charger_polices(dossier_polices)
     progres.etape("lecture d'OpenStreetMap")
     mg = mag.Magasin(os.path.join(travail, "magasin.sqlite"))
     pyr = depot = depot_rel = None
     try:
-        lecture = osm.lire(fichiers_osm, mg, em, travail, couvre=lambda t: glyphes.pile_couvre(polices, t), journal=journal,
-                           exclusions=exclusions)
+        couvre = lambda t: glyphes.pile_couvre(polices, t)
+        lecture = osm.lire(fichiers_osm, mg, em, travail, couvre=couvre, journal=journal, exclusions=exclusions,
+                           frontieres_seules=dcs is not None)
         chrono.etape("OpenStreetMap lu dans le magasin (%s)" % ", ".join(
             "%s=%d" % (c, mg.compte(c)) for c in couches.ENTITES if mg.compte(c)))
+        edition = None
+        if dcs is not None:
+            progres.etape("lecture de l'édition des couches de DCS World")
+            edition = dcsmod.lire_edition(dcs["edition_dossier"], mg, em, dcs["villes_controle"], couvre=couvre, journal=journal)
+            chrono.etape("édition %s lue dans le magasin (%s)" % (edition.nom, ", ".join(
+                "%s=%d" % (c, mg.compte(c)) for c in couches.ENTITES if mg.compte(c))))
         grille = terrain.Grille(em.bounds)
-        pyr = terrain.construire(grille, entrees_relief, em, travail, journal, progres=progres.rappel())
+        if dcs is not None:
+            pyr = terrain.construire(grille, entrees_relief, em, travail, journal, progres=progres.rappel(),
+                                     relief=reliefdcs.SourceReliefDcs(dcs["relief_dossier"]),
+                                     mer_dcs=reliefdcs.mer_par_bandes(edition.mer, grille))
+        else:
+            pyr = terrain.construire(grille, entrees_relief, em, travail, journal, progres=progres.rappel())
         chrono.etape("relief échantillonné, pyramide et mer globale")
         depot = mvt.Depot(os.path.join(travail, "fond.tuiles"))
         depot_rel = mvt.Depot(os.path.join(travail, "relief.tuiles"))
@@ -280,7 +299,7 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
 
         # --- écriture
         progres.etape("écriture de fond.pmtiles et relief.pmtiles")
-        att = licence.attributions_courtes(entrees_relief)
+        att = licence.attributions_courtes(entrees_relief, dcs=dcs is not None)
         vector_layers = [{"id": c, "fields": dict(sorted(champs.get(c, {}).items())), "minzoom": bandes.ZOOM_MIN_FOND,
                           "maxzoom": bandes.ZOOM_MAX_FOND} for c in couches.COUCHES if c in champs]
         mvt.ecrire_pmtiles(os.path.join(tmp, "fond.pmtiles"), depot, em_wgs,
@@ -297,7 +316,7 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
         sprite.ecrire_sprite(tmp)
         glyphes.fabriquer_glyphes(dossier_polices, tmp, polices)
         with open(os.path.join(tmp, "LICENCE.txt"), "w", encoding="utf-8") as f:
-            f.write(licence.texte(entrees_relief))
+            f.write(licence.texte(entrees_relief, dcs=dcs is not None))
         chrono.etape("styles, sprite, glyphes, licence")
         with open(chemin_emprise, encoding="utf-8") as f:
             gj = json.load(f)
@@ -310,13 +329,19 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
             entrees_relief,
             [manifeste.entree_fichier(os.path.join(dossier_polices, fn), "polices/" + fn) for _, fn in glyphes.POLICES],
             os.path.basename(chemin_emprise),
-            noms=lecture.resume(),
+            noms=edition.resume() if edition is not None else lecture.resume(),
             execution={"bloc_zoom": bloc_zoom, "duree_s": round(time.time() - chrono.t0, 1),
                        "memoire_mio": round(pic), "travail_octets": mag.taille_dossier(travail),
                        "osm": {"extraits": lecture.extraits, "relations_s": lecture.relations_s,
                                "recollage_s": lecture.recollage_s},
                        **({"theatre": True} if theatre is not None else {})},
-            commit=commit, theatre=theatre)
+            commit=commit, theatre=theatre,
+            dcs=None if edition is None else {
+                "edition": {"adresse": dcs["url"], "sha256": dcs["sha256"], "nom": edition.nom},
+                "relief_sha256": dcs["relief_sha256"], "seuil_foret_claire": dcsmod.SEUIL_FORET_CLAIRE,
+                "forets_claires_ecartees": edition.forets_claires, "elements": dict(sorted(edition.elements.items())),
+                "coupes_a_l_emprise": dict(sorted(edition.coupes.items())),
+                "hors_emprise": dict(sorted(edition.ecartes.items()))})
         manifeste.ecrire(os.path.join(tmp, "manifeste.json"), m)
         travail_octets = mag.taille_dossier(travail)
     finally:

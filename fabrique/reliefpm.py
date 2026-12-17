@@ -15,7 +15,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from . import bandes, merc
-from .terrain import encre_relief, estompage
+from .terrain import encre_relief, estompage, remplir_hors_terrain
 
 TAILLE = merc.TAILLE_TUILE
 QUALITE_WEBP = 85
@@ -32,6 +32,9 @@ def tuile_relief(z, x, y, pyr, emprise):
     """Une tuile RGBA (uint8) : l'encre du relief, sans mer ni papier, nulle hors de l'emprise."""
     gx0, gy0 = x * TAILLE, y * TAILLE
     fen = pyr.lire("dem", z, gy0 - 1, gx0 - 1, TAILLE + 2, TAILLE + 2).astype("float64")
+    hors = np.isnan(fen)                      # le relief du jeu : hors terrain, rien ne s'y dessine (la voie Copernicus n'en a pas)
+    if hors.any():
+        fen = remplir_hors_terrain(fen, hors)
     hs = estompage(fen, merc.pixel(z) * echelle_tuile(z, x, y))[1:-1, 1:-1]
     alt = fen[1:-1, 1:-1]
     rgb, a = encre_relief(hs, alt)
@@ -44,6 +47,8 @@ def tuile_relief(z, x, y, pyr, emprise):
         dedans = rasterize([(emprise, 1)], out_shape=(TAILLE, TAILLE), transform=tr, fill=0, all_touched=True,
                            dtype="uint8").astype(bool)
     a = np.where(dedans & ~en_mer, a, 0.0)
+    if hors.any():
+        a = np.where(hors[1:-1, 1:-1], 0.0, a)
     out = np.zeros((TAILLE, TAILLE, 4), dtype="uint8")
     out[..., :3] = np.clip(np.rint(rgb), 0, 255).astype("uint8")
     out[..., 3] = np.clip(np.rint(a * 255), 0, 255).astype("uint8")

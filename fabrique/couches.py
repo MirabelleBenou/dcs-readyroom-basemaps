@@ -129,9 +129,9 @@ def geometries(couche, ident, props, g, b, emprise, boite=None):
                 for r in _parties_polygones(dedans(q, emprise)):
                     out.append((couche, r, {}))
     elif couche in ("cours_eau", "routes", "rail", "frontieres"):
-        if couche == "cours_eau" and props["classe"] != "river" and b[0] < 9:
-            return out
-        if couche == "routes" and props["lien"] and b[0] < 11:
+        if couche == "cours_eau" and props["classe"] not in ("river", "inconnue") and b[0] < 9:
+            return out                       # (la classe `inconnue` des données de DCS World ne se trie à aucune bande)
+        if couche == "routes" and props.get("lien") and b[0] < 11:
             return out                       # les bretelles disparaissent sous la bande 11-12
         if g.length < bandes.SEUIL_LIGNE_PX * px:
             return out
@@ -142,9 +142,13 @@ def geometries(couche, ident, props, g, b, emprise, boite=None):
         for l in _parties_lignes(dedans(t, emprise)):
             out.append((couche, l, dict(sortie)))
     elif couche == "pistes":
-        # droites, jamais tremblées
-        for l in _parties_lignes(dedans(g, emprise)):
-            out.append(("pistes", l, {}))
+        # droites, jamais tremblées : des lignes (OpenStreetMap) ou des polygones (les rectangles du jeu)
+        if g.geom_type in ("Polygon", "MultiPolygon"):
+            for p in _parties_polygones(dedans(g, emprise)):
+                out.append(("pistes", p, {}))
+        else:
+            for l in _parties_lignes(dedans(g, emprise)):
+                out.append(("pistes", l, {}))
     elif couche == "lieux":
         if shapely.contains(emprise, g):
             out.append(("lieux", g, {"place": props["place"], "nom": props["nom"]}))

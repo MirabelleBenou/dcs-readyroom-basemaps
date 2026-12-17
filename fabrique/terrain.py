@@ -201,6 +201,17 @@ def _mean2(a):
     return a.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3), dtype="float32")
 
 
+def _mean2_hors_terrain(a):
+    """La moyenne 2 x 2 d'un relief qui porte des NaN (hors terrain) : la moyenne des pixels de terrain, NaN seulement si les
+    quatre sont hors terrain. (`_mean2` reste celle de la voie Copernicus.)"""
+    h, w = a.shape
+    ok = ~np.isnan(a)
+    n = ok.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3))
+    somme = np.where(ok, a, 0.0).reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3), dtype="float64")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(n > 0, somme / np.maximum(n, 1), np.nan).astype("float32")
+
+
 TABLE_BITS = np.array([bin(i).count("1") for i in range(256)], dtype=np.int64)
 
 
@@ -375,20 +386,28 @@ def dedans_par_bande(grille, emprise_merc):
     return lignes
 
 
-def construire(grille, entrees, emprise_merc, dossier, journal=print, progres=None):
+def construire(grille, entrees, emprise_merc, dossier, journal=print, progres=None, relief=None, mer_dcs=None):
     """Échantillonne le relief et range la pyramide du relief et de la mer dans `dossier`. Rend la `Pyramide`.
-    `progres(étape, n, total)`, s'il est donné, est appelé à chaque bande."""
+    `progres(étape, n, total)`, s'il est donné, est appelé à chaque bande.
+
+    Théâtre dessiné depuis les données de DCS World : `relief` est la source du relief du jeu (au lieu des dalles
+    `entrees`), `mer_dcs(i0, i1)` rend les lignes de la mer de l'édition (0 ou 1) au lieu de la mer par seuil. Le relief du
+    jeu porte des NaN (hors terrain) : ils se rangent tels quels dans la pyramide, sans mer ni courbe pour les juger."""
     def avancer(nom, n, total):
         if progres is not None:
             progres(nom, n, total)
 
+    dcs = relief is not None
+    if dcs != (mer_dcs is not None):
+        raise ValueError("`relief` et `mer_dcs` vont ensemble (théâtre dessiné depuis les données de DCS World)")
+    moyenne = _mean2_hors_terrain if dcs else _mean2
     pyr = Pyramide(grille, dossier)
     pyr.creer("dem")
     pyr.creer("mer")
-    src = SourceDEM(entrees)
+    src = relief if dcs else SourceDEM(entrees)
     f10 = 1 << (Z_GRILLE - Z_MER)
     h10, w10 = grille.haut // f10, grille.larg // f10
-    mer10 = MerParBandes(h10, w10, dedans_par_bande(grille, emprise_merc))
+    mer10 = None if dcs else MerParBandes(h10, w10, dedans_par_bande(grille, emprise_merc))
     nb = (grille.haut + BANDE_LIGNES - 1) // BANDE_LIGNES
     try:
         for k, i0 in enumerate(range(0, grille.haut, BANDE_LIGNES)):
@@ -396,28 +415,44 @@ def construire(grille, entrees, emprise_merc, dossier, journal=print, progres=No
             fin = src.lignes(grille, i0, i1)
             cur = fin
             pyr.ecrire("dem", Z_GRILLE, i0, cur)
-            q = fin.reshape((i1 - i0) // f10, f10, w10, f10)
-            mer10.ajouter(i0 // f10, q.min(axis=(1, 3)) <= SEUIL_MER,
-                          ((q >= -SEMENCE_MER) & (q <= SEMENCE_MER)).any(axis=(1, 3)))
+            if not dcs:
+                q = fin.reshape((i1 - i0) // f10, f10, w10, f10)
+                mer10.ajouter(i0 // f10, q.min(axis=(1, 3)) <= SEUIL_MER,
+                              ((q >= -SEMENCE_MER) & (q <= SEMENCE_MER)).any(axis=(1, 3)))
             for z in range(Z_GRILLE - 1, Z_MIN - 1, -1):
-                cur = _mean2(cur)
+                cur = moyenne(cur)
                 pyr.ecrire("dem", z, i0 >> (Z_GRILLE - z), cur)
             avancer("relief : échantillonnage par bandes", k + 1, nb)
     finally:
         src.fermer()
-    mer10.resoudre(progres)
-    journal("mer : grille globale %d x %d pixels du zoom %d, %d pixels de mer" % (w10, h10, Z_MER, mer10.compte()))
+    if dcs:
+        journal("mer : celle de l'édition, rastérisée au pixel du zoom %d" % Z_GRILLE)
+    else:
+        mer10.resoudre(progres)
+        journal("mer : grille globale %d x %d pixels du zoom %d, %d pixels de mer" % (w10, h10, Z_MER, mer10.compte()))
     for k, i0 in enumerate(range(0, grille.haut, BANDE_LIGNES)):
         i1 = min(grille.haut, i0 + BANDE_LIGNES)
-        fin = pyr.lire("dem", Z_GRILLE, grille.iy0 + i0, grille.ix0, i1 - i0, grille.larg)
-        m = np.repeat(np.repeat(mer10.bande(i0 // f10, i1 // f10), f10, axis=0), f10, axis=1)
-        cur = ((fin <= SEUIL_MER) & m).astype("float32")
+        if dcs:
+            cur = mer_dcs(i0, i1)
+        else:
+            fin = pyr.lire("dem", Z_GRILLE, grille.iy0 + i0, grille.ix0, i1 - i0, grille.larg)
+            m = np.repeat(np.repeat(mer10.bande(i0 // f10, i1 // f10), f10, axis=0), f10, axis=1)
+            cur = ((fin <= SEUIL_MER) & m).astype("float32")
         pyr.ecrire("mer", Z_GRILLE, i0, np.rint(cur * 255.0))
         for z in range(Z_GRILLE - 1, Z_MIN - 1, -1):
             cur = _mean2(cur)
             pyr.ecrire("mer", z, i0 >> (Z_GRILLE - z), np.rint(cur * 255.0))
         avancer("mer : pyramide par bandes", k + 1, nb)
     return pyr
+
+
+def remplir_hors_terrain(z, hors):
+    """Le relief `z` où les pixels `hors` (hors terrain, NaN) prennent la valeur du pixel de terrain le plus proche : pour
+    lisser ou dériver un champ sans que le NaN ne s'étende. Rien de ce qui est hors terrain ne se dessine ensuite (masque)."""
+    if hors.all():
+        return np.zeros_like(z)
+    idx = ndimage.distance_transform_edt(hors, return_distances=False, return_indices=True)
+    return z[tuple(idx)]
 
 
 def polygones_depuis_remplissage(gen, bas, haut):
