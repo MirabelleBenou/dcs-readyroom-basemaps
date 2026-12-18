@@ -126,6 +126,14 @@ THEATRES_AJOUTES = {
 }
 
 
+DCS_SYRIA = {
+    "edition": {"url": "https://github.com/MirabelleBenou/dcs-airfield-charts/releases/download/AC-V1.18.0/DCS_Airfield_Charts_Syria_layers_20261218.zip",
+                "sha256": "29272139d941c4df8f38ebd96409f26bd691a4b8db1398d5ba545e9e5c88b65f"},
+    "relief_sha256": "5c45b5ae2c4a0e77bdf186d38be099860c191c1b78edfd4dfb66ada5d7b2c533",
+    "villes_controle": ["Damascus", "Aleppo", "Beirut", "Homs", "Hama", "Latakia", "Tartus", "Adana", "Mersin", "Nicosia",
+                        "Larnaca", "Haifa"]}
+
+
 def test_les_trois_theatres():
     from shapely.geometry import Point
     from fabrique.emprise import surface_km2
@@ -134,7 +142,12 @@ def test_les_trois_theatres():
         attendu = {"nom": nom, "emprise": "zones/%s.geojson" % nom,
                    "osm": ["https://download.geofabrik.de/%s-latest.osm.pbf" % c for c in chemins]}
         with open(os.path.join(RACINE, "theatres", nom + ".json"), encoding="utf-8") as f:
-            assert {k: v for k, v in json.load(f).items() if k != "exclusions"} == attendu
+            brut = json.load(f)
+        assert {k: v for k, v in brut.items() if k not in ("exclusions", "dcs")} == attendu
+        if nom == "syria":
+            assert brut["dcs"] == DCS_SYRIA
+        else:
+            assert "dcs" not in brut
         d = charger_descripteur(nom)
         assert d.bloc_zoom == 8
         assert d.em_wgs.geom_type == "Polygon"

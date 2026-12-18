@@ -234,9 +234,12 @@ def test_un_descripteur_sans_dcs_se_charge_comme_avant_et_celui_qui_le_porte_aus
         th.charger_descripteur("mini", str(r))
 
 
-def test_aucun_descripteur_du_depot_ne_porte_dcs():
+def test_seul_syria_porte_dcs():
     for nom in th.lister_descripteurs():
-        assert th.charger_descripteur(nom).dcs is None, nom
+        if nom == "syria":
+            assert th.charger_descripteur(nom).dcs is not None, nom
+        else:
+            assert th.charger_descripteur(nom).dcs is None, nom
 
 
 # ---------------------------------------------------------------------- l'édition : lecture, contrôles
