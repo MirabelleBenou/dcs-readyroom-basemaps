@@ -11,7 +11,7 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
-## Unreleased
+## BM-V0.6.0 — 2026-12-18
 
 ### Added
 - A theatre can be drawn from DCS World data instead of OpenStreetMap and Copernicus: the `dcs` key of its descriptor names an edition of map layers taken from the game, checked against its sha256 and its control cities, and the game's relief tiles are read from a local folder (`--relief-dcs`). Borders still come from OpenStreetMap. Theatres built from OpenStreetMap are unchanged.
