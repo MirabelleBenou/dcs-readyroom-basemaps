@@ -15,6 +15,7 @@ A built basemap names the exact commit of the factory in its `manifeste.json`; t
 
 ### Added
 - A theatre can be drawn from DCS World data instead of OpenStreetMap and Copernicus: the `dcs` key of its descriptor names an edition of map layers taken from the game, checked against its sha256 and its control cities, and the game's relief tiles are read from a local folder (`--relief-dcs`). Borders still come from OpenStreetMap. Theatres built from OpenStreetMap are unchanged.
+- Syria is now drawn from the game-data edition of its map layers (Airfield Charts AC-V1.18.0, sea typed) and the game's relief; its borders still come from OpenStreetMap.
 
 ## BM-V0.5.0 — 2026-12-10
 
