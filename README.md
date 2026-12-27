@@ -6,7 +6,7 @@ A basemap factory for DCS World theatres. From an extent, OpenStreetMap extracts
 produces a **servable folder**: vector tiles and shaded-relief tiles (PMTiles), two MapLibre GL styles (light and
 dark) that draw a hand-drawn "paper map" look, a sprite, glyphs, the licence notices and a build manifest.
 
-> ☕ **This tool is free and open source, and will stay that way.** If it helps you, you can [support the project on Ko-fi](https://ko-fi.com/mirabellebenou).
+> ☕ **This tool is free and open source, and will stay that way.** If it helps you, you can [support the project on Ko-fi](https://ko-fi.com/mirabellebenou). A big thank you for your support!
 
 **What this repository is not:** it does not contain any tile, any OpenStreetMap extract or any elevation tile.
 Everything is fetched or supplied when you run a build, and nothing but code, fonts and licences is committed
