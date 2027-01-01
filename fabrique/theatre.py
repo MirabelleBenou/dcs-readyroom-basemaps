@@ -142,6 +142,8 @@ def valider_exclusions(x):
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 CLES_DCS = ("edition", "relief_sha256", "villes_controle")
+CLES_DCS_FACULTATIVES = ("noms",)
+CLES_NOMS = ("villes", "bourgs", "exclus")
 
 
 def _valider_sha256(v, chemin):
@@ -149,13 +151,42 @@ def _valider_sha256(v, chemin):
         raise TheatreErreur("descripteur : `%s` doit être un sha256 de 64 hexadécimaux minuscules : %r" % (chemin, v))
 
 
+def _valider_liste_noms(v, chemin, vide_admise):
+    if not isinstance(v, list) or not all(_texte(n) for n in v) or not (v or vide_admise) or len(set(v)) != len(v):
+        raise TheatreErreur("descripteur : `%s` doit être une liste %sde textes distincts, non vides : %r"
+                            % (chemin, "" if vide_admise else "non vide ", v))
+
+
+def valider_noms(x):
+    """La clé `dcs.noms` : `villes` (liste non vide), `bourgs` (`capitales` ou `tous`), `exclus` (facultative, aucun nom
+    commun avec `villes`)."""
+    if not isinstance(x, dict):
+        raise TheatreErreur("descripteur : `dcs.noms` doit être un objet : %r" % (x,))
+    inconnues = sorted(set(x) - set(CLES_NOMS))
+    if inconnues:
+        raise TheatreErreur("descripteur : `dcs.noms` : clé inconnue : %s" % ", ".join(inconnues))
+    manquantes = [c for c in ("villes", "bourgs") if c not in x]
+    if manquantes:
+        raise TheatreErreur("descripteur : `dcs.noms` : clé manquante : %s" % ", ".join(manquantes))
+    _valider_liste_noms(x["villes"], "dcs.noms.villes", False)
+    if x["bourgs"] not in dcsmod.BOURGS:
+        raise TheatreErreur("descripteur : `dcs.noms.bourgs` doit valoir %s : %r"
+                            % (" ou ".join('"%s"' % b for b in dcsmod.BOURGS), x["bourgs"]))
+    if "exclus" in x:
+        _valider_liste_noms(x["exclus"], "dcs.noms.exclus", True)
+        communs = sorted(set(x["exclus"]) & set(x["villes"]))
+        if communs:
+            raise TheatreErreur("descripteur : `dcs.noms.exclus` porte des noms de `dcs.noms.villes` : %s" % ", ".join(communs))
+
+
 def valider_dcs(x):
     """La clé `dcs` d'un descripteur : l'édition des couches du jeu (`edition` : `url` et `sha256`), le sha256 du
-    `relief.json` des tuiles du relief du jeu, et les villes de contrôle (au moins dix, distinctes). Toute clé inconnue, à
+    `relief.json` des tuiles du relief du jeu, les villes de contrôle (au moins dix, distinctes) et, facultative, la règle
+    des noms (`noms`, voir `valider_noms`). Toute clé inconnue, à
     tout niveau, et toute valeur mal formée : `TheatreErreur` qui nomme la clé."""
     if not isinstance(x, dict):
         raise TheatreErreur("descripteur : `dcs` doit être un objet : %r" % (x,))
-    inconnues = sorted(set(x) - set(CLES_DCS))
+    inconnues = sorted(set(x) - set(CLES_DCS) - set(CLES_DCS_FACULTATIVES))
     if inconnues:
         raise TheatreErreur("descripteur : `dcs` : clé inconnue : %s" % ", ".join(inconnues))
     manquantes = [c for c in CLES_DCS if c not in x]
@@ -188,6 +219,8 @@ def valider_dcs(x):
     if len(v) < dcsmod.VILLES_CONTROLE_MIN:
         raise TheatreErreur("descripteur : `dcs.villes_controle` doit porter au moins %d villes distinctes (%d données)"
                             % (dcsmod.VILLES_CONTROLE_MIN, len(v)))
+    if "noms" in x:
+        valider_noms(x["noms"])
     return x
 
 
@@ -608,7 +641,7 @@ def theatre(nom, sortie, travail, cache, racine=RACINE, environ=None, journal=No
                 entrees_relief = []
                 plus["dcs"] = {"edition_dossier": dossier_edition, "relief_dossier": relief_dcs,
                                "villes_controle": desc.dcs["villes_controle"], "url": ed["url"], "sha256": ed["sha256"],
-                               "relief_sha256": desc.dcs["relief_sha256"]}
+                               "relief_sha256": desc.dcs["relief_sha256"], "noms": desc.dcs.get("noms")}
             elif entrees_relief is None:
                 # les dalles passent par `ouvrir` (le strict, par défaut) : aucune redirection hors HTTPS ni vers un autre
                 # hôte (`fabriquer` et `sources.py` ne changent pas : on leur donne les dalles prêtes)

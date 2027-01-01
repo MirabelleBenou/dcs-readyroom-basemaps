@@ -234,7 +234,7 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
     fabrique, s'il est donné (sinon Git le dit) ; `theatre` : le nom du théâtre, au manifeste ;
     `exclusions` : la clé du même nom du descripteur du théâtre, pour la lecture d'OpenStreetMap.
     `dcs` : un théâtre dessiné depuis les données de DCS World ({edition_dossier, relief_dossier, villes_controle, url,
-    sha256, relief_sha256}) : l'édition extraite et le dossier des tuiles du relief du jeu remplacent OpenStreetMap (sauf les
+    sha256, relief_sha256, noms}) : l'édition extraite et le dossier des tuiles du relief du jeu remplacent OpenStreetMap (sauf les
     frontières) et les dalles Copernicus."""
     mvt.REPRISES.clear()
     chrono = Chrono(journal)
@@ -265,7 +265,8 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
         edition = None
         if dcs is not None:
             progres.etape("lecture de l'édition des couches de DCS World")
-            edition = dcsmod.lire_edition(dcs["edition_dossier"], mg, em, dcs["villes_controle"], couvre=couvre, journal=journal)
+            edition = dcsmod.lire_edition(dcs["edition_dossier"], mg, em, dcs["villes_controle"], couvre=couvre, journal=journal,
+                                          regle_noms=dcs.get("noms"))
             chrono.etape("édition %s lue dans le magasin (%s)" % (edition.nom, ", ".join(
                 "%s=%d" % (c, mg.compte(c)) for c in couches.ENTITES if mg.compte(c))))
         grille = terrain.Grille(em.bounds)

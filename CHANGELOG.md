@@ -11,6 +11,12 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
+## Unreleased
+
+### Added
+- Place names of a theatre drawn from DCS World data can follow a rule of its own: the `noms` key of its descriptor lists the cities, says which other names are written, and which are left out. Without it, nothing changes.
+- Editions of map layers in the `couches-dcs-v1.4` format are read, next to `couches-dcs-v1.3`; their optional border file is checked and not drawn.
+
 ## BM-V0.6.0 — 2026-12-18
 
 ### Added

@@ -5,6 +5,9 @@ L'édition est une archive `.zip` (ses fichiers et `MANIFESTE.json` à la racine
 `.geojson.gz` ont un élément par ligne : ils se lisent ligne à ligne, jamais d'un bloc (la mémoire ne dépend pas de la
 taille d'une couche). Les coordonnées hors de l'emprise ne refusent rien : elles se coupent à l'emprise, et leur nombre
 se note, par fichier, au manifeste produit.
+
+`frontieres.geojson.gz` est facultatif : contrôlé et compté, jamais dessiné (les frontières restent celles
+d'OpenStreetMap). Les noms suivent la règle de la clé `noms` du descripteur ; sans elle, un nom par agglomération.
 """
 import csv
 import gzip
@@ -26,6 +29,7 @@ from . import merc
 from .merc import lonlat_vers_merc
 
 CONTRAT = "couches-dcs-v1.3"
+CONTRATS = (CONTRAT, "couches-dcs-v1.4")         # les formats d'édition lus
 NOM_MANIFESTE = "MANIFESTE.json"
 ENTETE = '{"type":"FeatureCollection","features":['
 PIED = "]}"
@@ -36,6 +40,7 @@ GEOJSON = {"routes.geojson.gz": ("routes", "LineString"), "rail.geojson.gz": ("r
            "eau.geojson.gz": ("eau", "Polygon"), "forets.geojson.gz": ("forets", "Polygon"),
            "pistes.geojson.gz": ("pistes", "Polygon")}
 CSV = ("noms.csv", "aerodromes.csv")
+FRONTIERES = "frontieres.geojson.gz"             # facultatif : des LineString, contrôlées, jamais dessinées
 FICHIERS = tuple(GEOJSON) + CSV
 PREFIXE = {"routes": "r", "rail": "f", "cours_eau": "c", "localites": "a", "eau": "e", "forets": "o", "pistes": "p"}
 
@@ -46,6 +51,12 @@ ECART_BLEU = 40
 SEUIL_VILLE_KM2 = 30.0                  # une agglomération de cette surface au sol ou plus donne une `city`, sinon une `town`
 DISTANCE_CONTROLE_M = 1000.0            # une ville de contrôle tombe dans une agglomération ou à moins de cette distance
 VILLES_CONTROLE_MIN = 10
+BOURGS = ("capitales", "tous")          # les valeurs de `noms.bourgs`
+# règle `capitales` : une agglomération qui a une ville ou un nom en capitales à moins de cette distance n'en reçoit pas d'autre
+DISTANCE_NOM_PROCHE_M = 500.0
+LONGUEUR_MAX_SIGLE = 2                  # règle `capitales` : un nom en capitales de cette longueur ou moins n'est pas un bourg
+# un mot, pour la casse : l'apostrophe ne le coupe pas
+_MOT_CASSE = re.compile(r"[^\W_]+(?:['\u2019][^\W_]*)*", re.UNICODE)
 # un nom qui contient l'un de ces mots (mot entier, sans tenir compte de la casse) n'est pas le nom d'une agglomération
 MOTS_EXCLUS = ("mosque church hotel hospital ministry monastery citadel building hall mall galleria park sheraton hilton "
                "cyta center centre stadium university school factory station port airport base tower bridge cathedral "
@@ -109,8 +120,9 @@ def charger_manifeste(dossier):
         raise DcsErreur("édition : %s illisible (%s)" % (NOM_MANIFESTE, e))
     if not isinstance(m, dict):
         raise DcsErreur("édition : %s doit être un objet JSON" % NOM_MANIFESTE)
-    if m.get("contrat") != CONTRAT:
-        raise DcsErreur("édition : %s : `contrat` vaut %r, %r est attendu" % (NOM_MANIFESTE, m.get("contrat"), CONTRAT))
+    if m.get("contrat") not in CONTRATS:
+        raise DcsErreur("édition : %s : `contrat` vaut %r, %s est attendu"
+                        % (NOM_MANIFESTE, m.get("contrat"), " ou ".join(repr(c) for c in CONTRATS)))
     if not isinstance(m.get("edition"), str) or not m["edition"].strip():
         raise DcsErreur("édition : %s : `edition` (le nom de l'édition) est absent" % NOM_MANIFESTE)
     if not isinstance(m.get("fichiers"), list):
@@ -278,6 +290,72 @@ def noms_par_agglomeration(agglos, noms):
     return out
 
 
+def casse(nom):
+    """Un nom tout en capitales prend une capitale par mot (`NAL'CHIK` : `Nal'chik`) ; un autre ne change pas."""
+    if not nom.isupper():
+        return nom
+    return _MOT_CASSE.sub(lambda m: m.group().capitalize(), nom)
+
+
+def noms_par_regle(regle, agglos, noms):
+    """Les noms écrits selon la clé `noms` du descripteur. `agglos` et `noms` : comme `noms_par_agglomeration`.
+    Rend [(identifiant, classe, nom, x, y)] : d'abord un point par ligne de `noms.csv` retenue (identifiant `n<rang>`,
+    qui ne peut pas être celui d'une agglomération), puis, avec `bourgs` = `capitales`, un nom pour chaque agglomération
+    qui n'a aucun de ces points dedans ni à moins de `DISTANCE_NOM_PROCHE_M`. Les noms sont rendus à leur casse d'écriture."""
+    villes, exclus = set(regle["villes"]), set(regle.get("exclus", ()))
+    capitales = regle["bourgs"] == "capitales"
+    out = []
+    for rang, (nom, x, y) in enumerate(noms):
+        if nom in villes:
+            classe = "city"
+        elif nom in exclus or not nom_retenu(nom) or (capitales and not (nom.isupper() and len(nom) > LONGUEUR_MAX_SIGLE)):
+            continue
+        else:
+            classe = "town"
+        out.append(("n%06d" % rang, classe, casse(nom), x, y))
+    if not capitales or not agglos:
+        return out
+    arbre = STRtree([p for _, p in agglos])
+    nommees = set()
+    for _, _, _, x, y in out:
+        lat = float(merc.merc_vers_lonlat(x, y)[1])
+        d = DISTANCE_NOM_PROCHE_M / merc.echelle_sol(lat)
+        nommees.update(arbre.query(Point(x, y), predicate="dwithin", distance=d).tolist())
+    autres = [a for i, a in enumerate(agglos) if i not in nommees]
+    choix = noms_par_agglomeration(autres, [n for n in noms if n[0] not in exclus])
+    for ident in sorted(choix):
+        nom, x, y, _ = choix[ident]
+        out.append((ident, "town", casse(nom), x, y))
+    return out
+
+
+def noms_de_l_edition(regle, agglos, noms):
+    """[(identifiant, classe, nom, x, y)] à écrire. Sans règle : un nom par agglomération, `city` à `SEUIL_VILLE_KM2` ou
+    plus."""
+    if regle is not None:
+        return noms_par_regle(regle, agglos, noms)
+    poly_de = dict(agglos)
+    choix = noms_par_agglomeration(agglos, noms)
+    out = []
+    for ident in sorted(choix):
+        nom, x, y, _ = choix[ident]
+        classe = "city" if surface_sol_km2(poly_de[ident]) >= SEUIL_VILLE_KM2 else "town"
+        out.append((ident, classe, nom, x, y))
+    return out
+
+
+def controler_noms_regle(regle, noms):
+    """Chaque nom de `villes` et d'`exclus` est dans noms.csv (nom exact). Refus unique, qui les nomme tous."""
+    presents = {n for n, _, _ in noms}
+    msg = []
+    for cle in ("villes", "exclus"):
+        absents = [n for n in regle.get(cle, ()) if n not in presents]
+        if absents:
+            msg.append("`noms.%s` : %s" % (cle, ", ".join(absents)))
+    if msg:
+        raise DcsErreur("édition : noms.csv : nom absent : " + " ; ".join(msg))
+
+
 def _lire_csv(chemin, colonnes):
     nom = os.path.basename(chemin)
     out = []
@@ -375,16 +453,26 @@ class Edition:
         self.elements = {}                  # {fichier: éléments lus}
         self.forets_claires = 0
         self.noms = {"city": {"ecrits": [], "tus": []}, "town": {"ecrits": [], "tus": []}}
-        self.agglomerations_nommees = 0
         self.extraits = []
 
     def resume(self):
         return {c: {"ecrits": sorted(v["ecrits"]), "tus": sorted(v["tus"])} for c, v in self.noms.items()}
 
 
-def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, journal=print, seuil=None):
+def controler_frontieres(dossier):
+    """Chaque élément de `frontieres.geojson.gz` est une LineString lisible. Rend leur nombre ; rien n'est rangé."""
+    n = 0
+    for elem in lire_elements(os.path.join(dossier, FRONTIERES)):
+        n += 1
+        if not isinstance(elem, dict) or elem.get("type") != "Feature":
+            raise DcsErreur("édition : %s : l'élément %d n'est pas une Feature" % (FRONTIERES, n))
+        geometrie(elem, FRONTIERES, elem.get("id", "de rang %d" % n), "LineString")
+    return n
+
+
+def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, journal=print, seuil=None, regle_noms=None):
     """Contrôle l'édition extraite dans `dossier` et la range dans `magasin` (couches eau, cours_eau, forets, localites,
-    lieux, routes, rail, pistes). Rend une `Edition`. Toute faute : `DcsErreur`, avant que rien ne se fabrique."""
+    lieux, routes, rail, pistes). `regle_noms` : la clé `noms` du descripteur, ou None. Rend une `Edition`. Toute faute : `DcsErreur`, avant que rien ne se fabrique."""
     m = charger_manifeste(dossier)
     attendus = controler_fichiers(dossier, m)
     ed = Edition(m)
@@ -436,6 +524,8 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
             if not magasin.ajouter(couche, ident, p, g):
                 raise DcsErreur("édition : %s : l'identifiant %s est en double" % (nom, ident[1:]))
         ed.elements[nom] = n
+    if FRONTIERES in attendus:
+        ed.elements[FRONTIERES] = controler_frontieres(dossier)
     # les noms
     n_noms, noms = lire_noms(dossier)
     ed.elements["noms.csv"] = n_noms
@@ -445,15 +535,12 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
         if n != attendus[nom]:
             raise DcsErreur("édition : %s : %d éléments lus, %d au manifeste" % (nom, n, attendus[nom]))
     controler_villes(villes_controle, noms, agglos)
+    if regle_noms is not None:
+        controler_noms_regle(regle_noms, noms)
     journal("édition %s : %s ; contrôle des %d villes : ok" % (
         ed.nom, ", ".join("%s=%d" % (c, magasin.compte(c)) for c in PREFIXE if magasin.compte(c)), len(villes_controle)))
-    # un nom par agglomération
-    poly_de = dict(agglos)
-    choix = noms_par_agglomeration(agglos, noms)
-    ed.agglomerations_nommees = len(choix)
-    for ident in sorted(choix):
-        nom, x, y, _ = choix[ident]
-        classe = "city" if surface_sol_km2(poly_de[ident]) >= SEUIL_VILLE_KM2 else "town"
+    # les noms écrits
+    for ident, classe, nom, x, y in noms_de_l_edition(regle_noms, agglos, noms):
         p = Point(x, y)
         if not shapely.contains(emprise_merc, p):
             continue

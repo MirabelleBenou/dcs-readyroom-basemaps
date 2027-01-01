@@ -170,7 +170,7 @@ takes about 17 minutes on two cores and peaks at about 600 MB. GDAL's block cach
 pixels connected to the border of the extent and holding a seed), runs in row bands: the grids are packed one bit per
 pixel and the labelling is done band by band, so the output is byte-identical to the previous whole-grid computation.
 
-A theatre can be drawn from DCS World data instead: its descriptor then has a `dcs` key naming an edition of map layers taken from the game (a `.zip` with its sha256) and the sha256 of the game's relief tiles, given with `--relief-dcs <folder>`. Borders still come from OpenStreetMap; nothing comes from Copernicus. A basemap built this way is for non-commercial use only.
+A theatre can be drawn from DCS World data instead: its descriptor then has a `dcs` key naming an edition of map layers taken from the game (a `.zip` with its sha256) and the sha256 of the game's relief tiles, given with `--relief-dcs <folder>`. Borders still come from OpenStreetMap; nothing comes from Copernicus. A basemap built this way is for non-commercial use only. Its optional `noms` key says which place names are written: `villes` lists the cities, `bourgs` is `"capitales"` (the names the game writes in capitals, then one name per remaining built-up area) or `"tous"` (every name), and `exclus` lists the names to leave out; without it, each built-up area gets its shortest name.
 
 ## The produced folder
 

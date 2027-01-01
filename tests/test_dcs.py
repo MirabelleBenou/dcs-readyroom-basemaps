@@ -323,7 +323,7 @@ def test_un_nom_par_agglomeration_les_regles():
 
 
 @pytest.mark.parametrize("quoi,message", [
-    ("contrat", "couches-dcs-v1.3"),
+    ("contrat", "`contrat` vaut 'couches-dcs-v0', 'couches-dcs-v1.3' ou 'couches-dcs-v1.4' est attendu"),
     ("sha", r"routes\.geojson\.gz : sha256 différent"),
     ("octets", r"rail\.geojson\.gz : \d+ octets"),
     ("de_trop", r"surplus\.txt : fichier que MANIFESTE\.json ne nomme pas"),
@@ -735,3 +735,168 @@ def test_licence_pour_un_theatre_osm_inchangee():
     assert licence.attributions_courtes([{"source": "glo30"}]) == {"fond": licence.OSM_COURT, "relief": licence.GLO30_COURT}
     assert licence.paragraphes([], dcs=True) == [licence.DCS_LONG, licence.POLICES, licence.CODE, licence.CODE_DETENTEUR]
     assert licence.texte([], dcs=True).endswith(licence.CODE_DETENTEUR + "\n")
+
+
+# ---------------------------------------------------------------------- les deux contrats, les frontières, une couche vide
+def au_manifeste(dossier, nom, elements, compte=None):
+    """Écrit un fichier de plus dans l'édition et l'ajoute à son manifeste."""
+    chemin = os.path.join(dossier, nom)
+    ecrire_geojson(chemin, elements)
+    p = os.path.join(dossier, dcs.NOM_MANIFESTE)
+    m = json.load(open(p))
+    m["fichiers"].append({"nom": nom, "octets": os.path.getsize(chemin), "sha256": sha(chemin),
+                          "elements": len(elements) if compte is None else compte})
+    json.dump(m, open(p, "w"))
+
+
+@pytest.mark.parametrize("contrat", ["couches-dcs-v1.3", "couches-dcs-v1.4"])
+def test_les_deux_contrats(tmp_path, magasin, contrat):
+    assert lire(ecrire_edition(str(tmp_path / "ed"), contrat=contrat), magasin).manifeste["contrat"] == contrat
+
+
+def test_un_troisieme_contrat_est_refuse_et_les_deux_sont_cites(tmp_path, magasin):
+    d = ecrire_edition(str(tmp_path / "ed"), contrat="couches-dcs-v1.5")
+    with pytest.raises(dcs.DcsErreur, match=r"couches-dcs-v1\.3.*couches-dcs-v1\.4"):
+        lire(d, magasin)
+
+
+def test_frontieres_de_l_edition_controlees_comptees_jamais_dessinees(tmp_path, magasin):
+    d = ecrire_edition(str(tmp_path / "ed"), contrat="couches-dcs-v1.4")
+    au_manifeste(d, dcs.FRONTIERES, [feature(i, {}, ligne([[35.98, 35.41], [36.01, 35.42 + i / 1000]])) for i in range(3)])
+    ed = lire(d, magasin)
+    assert ed.elements[dcs.FRONTIERES] == 3 and magasin.compte("frontieres") == 0
+    assert dcs.FRONTIERES not in ed.coupes and dcs.FRONTIERES not in ed.ecartes
+
+
+def test_sans_frontieres_rien_de_plus(tmp_path, magasin):
+    ed = lire(ecrire_edition(str(tmp_path / "ed")), magasin)
+    assert set(ed.elements) == set(dcs.FICHIERS)
+
+
+@pytest.mark.parametrize("elements,compte,message", [
+    ([feature(1, {}, ligne([[35.98, 35.41], [36.01, 35.42]]))], 2, r"frontieres\.geojson\.gz : 1 éléments lus, 2 au manifeste"),
+    ([feature(1, {}, poly(rect(35.98, 35.41, 36.0, 35.42)))], None, "une géométrie LineString est attendue"),
+    ([feature(1, {}, ligne([[35.98, 35.41]]))], None, "coordonnées inutilisables"),
+])
+def test_frontieres_refusees(tmp_path, magasin, elements, compte, message):
+    d = ecrire_edition(str(tmp_path / "ed"))
+    au_manifeste(d, dcs.FRONTIERES, elements, compte)
+    with pytest.raises(dcs.DcsErreur, match=message):
+        lire(d, magasin)
+
+
+def test_une_couche_vide(tmp_path, magasin):
+    ed = lire(ecrire_edition(str(tmp_path / "ed"), **{"cours_eau.geojson.gz": []}), magasin)
+    assert ed.elements["cours_eau.geojson.gz"] == 0 and magasin.compte("cours_eau") == 0 and magasin.compte("routes") == 1
+
+
+# ---------------------------------------------------------------------- la règle des noms (`dcs.noms`)
+def une_regle(**plus):
+    d = {"villes": ["TBILISI"], "bourgs": "capitales", "exclus": ["ZAGES"]}
+    d.update(plus)
+    return d
+
+
+def test_descripteur_noms_accepte():
+    for regle in (une_regle(), {"villes": ["A"], "bourgs": "tous"}, une_regle(exclus=[])):
+        assert valider_dcs(une_cle_dcs(noms=regle))["noms"] == regle
+
+
+@pytest.mark.parametrize("regle,message", [
+    ([], r"`dcs\.noms` doit être un objet"),
+    (une_regle(plus=1), "clé inconnue : plus"),
+    ({"bourgs": "tous"}, "clé manquante : villes"),
+    ({"villes": ["A"]}, "clé manquante : bourgs"),
+    (une_regle(villes=[]), r"dcs\.noms\.villes"),
+    (une_regle(villes="TBILISI"), r"dcs\.noms\.villes"),
+    (une_regle(villes=["A", "A"]), r"dcs\.noms\.villes"),
+    (une_regle(villes=["A", " "]), r"dcs\.noms\.villes"),
+    (une_regle(bourgs="aucun"), r"dcs\.noms\.bourgs"),
+    (une_regle(exclus="ZAGES"), r"dcs\.noms\.exclus"),
+    (une_regle(exclus=["A", "A"]), r"dcs\.noms\.exclus"),
+    (une_regle(exclus=[1]), r"dcs\.noms\.exclus"),
+    (une_regle(exclus=["TBILISI"]), "porte des noms de `dcs.noms.villes` : TBILISI"),
+])
+def test_descripteur_noms_refuse(regle, message):
+    with pytest.raises(TheatreErreur, match=message):
+        valider_dcs(une_cle_dcs(noms=regle))
+
+
+# (nom, lon, lat) ; 0,001° de longitude vaut environ 90 m
+NOMS_REGLE = [
+    ("NAL'CHIK", 35.974, 35.406), ("UST'-LABINSK", 35.979, 35.408), ("Ab", 35.977, 35.407),     # agglomération 1
+    ("Petit", 35.994, 35.406), ("VOISIN", 36.0013, 35.406),                  # 300 m à l'est de l'agglomération 2
+    ("Kappa", 36.012, 35.406), ("Exc", 36.013, 35.407), ("Hotel Z", 36.011, 35.405),           # agglomération 3
+    ("SLAVYANSK-NA-KUBANI", 35.975, 35.45),                                  # une ville hors de toute agglomération
+    ("ZAGES", 35.99, 35.45), ("PORT SEC", 36.00, 35.45), ("XY", 36.01, 35.45),
+    ("DEUX", 35.99, 35.43), ("DEUX", 36.02, 35.43),
+    ("DEHORS", 36.20, 35.43),
+]
+AGGLOS_REGLE = [feature(1, {}, poly(rect(35.972, 35.402, 35.982, 35.412))),
+                feature(2, {}, poly(rect(35.990, 35.402, 35.998, 35.412))),
+                feature(3, {}, poly(rect(36.010, 35.402, 36.015, 35.412)))]
+
+
+def lire_regle(tmp_path, magasin, bourgs, villes=("SLAVYANSK-NA-KUBANI",), exclus=("ZAGES", "Exc"), noms=NOMS_REGLE,
+               agglos=AGGLOS_REGLE, **kw):
+    d = ecrire_edition(str(tmp_path / "ed"), noms=noms, **{"agglomerations.geojson.gz": agglos})
+    regle = {"villes": list(villes), "bourgs": bourgs, "exclus": list(exclus)}
+    return lire(d, magasin, villes=(noms[0][0],), regle_noms=regle, **kw)
+
+
+def ecrits(ed, classe):
+    return sorted(n for _, n in ed.noms[classe]["ecrits"])
+
+
+def test_noms_regle_capitales(tmp_path, magasin):
+    ed = lire_regle(tmp_path, magasin, "capitales")
+    assert ecrits(ed, "city") == ["Slavyansk-Na-Kubani"]
+    # deux capitales dans l'agglomération 1 ; l'agglomération 2 a une capitale à moins de 500 m : pas de « Petit » ; la 3 garde
+    # le plus court de ses noms restants ; ni exclu, ni « PORT SEC », ni « XY », ni le nom hors de l'emprise
+    assert ecrits(ed, "town") == ["Deux", "Deux", "Kappa", "Nal'chik", "Ust'-Labinsk", "Voisin"]
+    idents = [i for c in ("city", "town") for i, _ in ed.noms[c]["ecrits"]]
+    assert len(set(idents)) == len(idents) == magasin.compte("lieux") == 7
+    assert [i for i, n in ed.noms["town"]["ecrits"] if n == "Kappa"] == ["a3"]
+    assert all(i.startswith("n") for i in idents if i != "a3")
+    points = {p["nom"]: g for _, p, g in magasin.entites("lieux")}
+    x, y = merc.lonlat_vers_merc(35.974, 35.406)
+    assert points["Nal'chik"].distance(box(x, y, x, y)) < 0.01
+
+
+def test_noms_regle_tous(tmp_path, magasin):
+    ed = lire_regle(tmp_path, magasin, "tous")
+    assert ecrits(ed, "city") == ["Slavyansk-Na-Kubani"]
+    assert ecrits(ed, "town") == ["Ab", "Deux", "Deux", "Kappa", "Nal'chik", "Petit", "Ust'-Labinsk", "Voisin", "Xy"]
+    assert all(i.startswith("n") for i, _ in ed.noms["town"]["ecrits"])
+
+
+def test_noms_regle_stable_d_une_lecture_a_l_autre(tmp_path, magasin):
+    m2 = Magasin(str(tmp_path / "m2.sqlite"))
+    try:
+        assert lire_regle(tmp_path, magasin, "capitales").resume() == lire_regle(tmp_path, m2, "capitales").resume()
+    finally:
+        m2.fermer()
+
+
+def test_noms_regle_le_bourg_par_agglomeration_reste_un_bourg_meme_grand(tmp_path, magasin):
+    grande = [feature(1, {}, poly(rect(35.95, 35.38, 36.012, 35.47)))]
+    ed = lire_regle(tmp_path, magasin, "capitales", villes=("Loin",), exclus=(), agglos=grande,
+                    noms=[("Grande", 35.99, 35.43), ("Loin", 36.028, 35.405)])
+    assert ecrits(ed, "town") == ["Grande"] and ecrits(ed, "city") == ["Loin"]
+
+
+def test_noms_regle_un_nom_que_les_polices_ne_couvrent_pas_est_tu(tmp_path, magasin):
+    ed = lire_regle(tmp_path, magasin, "tous", couvre=lambda t: "KUBANI" not in t.upper())
+    assert ed.noms["city"]["ecrits"] == [] and len(ed.noms["city"]["tus"]) == 1
+
+
+def test_noms_regle_un_nom_absent_de_noms_csv_refus_unique(tmp_path, magasin):
+    with pytest.raises(dcs.DcsErreur, match=r"`noms\.villes` : Atlantide, Nal'chik ; `noms\.exclus` : Mu$"):
+        lire_regle(tmp_path, magasin, "tous", villes=("Atlantide", "Nal'chik"), exclus=("Mu",))
+    assert magasin.compte("lieux") == 0
+
+
+def test_casse():
+    assert [dcs.casse(n) for n in ("NAL'CHIK", "UST'-LABINSK", "SLAVYANSK-NA-KUBANI", "MINERAL'NYE VODY")] == [
+        "Nal'chik", "Ust'-Labinsk", "Slavyansk-Na-Kubani", "Mineral'nye Vody"]
+    assert dcs.casse("GSFG Headquarters") == "GSFG Headquarters" and dcs.casse("McDo") == "McDo"
