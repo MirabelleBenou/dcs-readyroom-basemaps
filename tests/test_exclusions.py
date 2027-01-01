@@ -105,7 +105,7 @@ def fabrique_extrait(tmp_path, nom="m.osm", chemins=None, relations=None):
     return p
 
 
-def lire(tmp_path, fichiers, exclusions, sous="t"):
+def lire(tmp_path, fichiers, exclusions, sous="t", **kw):
     """Lit les extraits dans un magasin ; rend ({couche: [(ident, props, géométrie)]}, lignes du journal)."""
     x0, y0 = merc.lonlat_vers_merc(LON0 - 0.5, LAT0 - 0.5)
     x1, y1 = merc.lonlat_vers_merc(LON1 + 0.5, LAT1 + 0.5)
@@ -115,7 +115,7 @@ def lire(tmp_path, fichiers, exclusions, sous="t"):
     lignes = []
     try:
         osm.lire(fichiers if isinstance(fichiers, list) else [fichiers], mg, box(float(x0), float(y0), float(x1), float(y1)),
-                 str(travail), journal=lignes.append, exclusions=exclusions)
+                 str(travail), journal=lignes.append, exclusions=exclusions, **kw)
         return {c: list(mg.entites(c)) for c in ENTITES}, lignes
     finally:
         mg.fermer()
@@ -489,6 +489,29 @@ def test_une_regle_qui_ne_touche_rien_fait_echouer_et_se_nomme(tmp_path):
             continue
         with pytest.raises(TheatreErreur, match=motif):
             lire(tmp_path, p, x, "t%d" % k)
+
+
+def test_frontieres_seules_les_regles_autoroutes_sont_sans_objet(tmp_path):
+    p = fabrique_extrait(tmp_path)
+    x = {"autoroutes": [{"ref": "A 99"}, {"ref": "A 17"}], "frontieres_effacees": [{"pays": ["RU", "UA"]}]}
+    d, lignes = lire(tmp_path, p, x, "seules", frontieres_seules=True)
+    assert [l for l in lignes if "autoroutes" in l] == [
+        "exclusions : 2 règles `autoroutes` sans objet (seules les frontières sont lues) : ni appliquées ni exigées"]
+    # la règle de frontière s'applique : les mêmes frontières qu'avec la lecture entière, sans le chemin effacé
+    entier, _ = lire(tmp_path, p, dict(x, autoroutes=[{"ref": "A 17"}]), "entier")
+    assert d["routes"] == [] and d["frontieres"] == entier["frontieres"]
+    sans_regle, _ = lire(tmp_path, p, None, "sans", frontieres_seules=True)
+    assert len(d["frontieres"]) < len(sans_regle["frontieres"])
+    assert any(l.startswith("exclusion : frontieres_effacees[0] ") for l in lignes)
+    with pytest.raises(TheatreErreur, match="autoroutes"):            # sans `frontieres_seules`, rien ne change
+        lire(tmp_path, p, x, "refus")
+
+
+def test_frontieres_seules_une_regle_de_frontiere_qui_ne_touche_rien_refuse(tmp_path):
+    p = fabrique_extrait(tmp_path)
+    with pytest.raises(TheatreErreur, match=r'frontieres_effacees\[0\] \{"pays": \["FR", "DE"\]\}'):
+        lire(tmp_path, p, {"autoroutes": [{"ref": "A 99"}], "frontieres_effacees": [{"pays": ["FR", "DE"]}]},
+             frontieres_seules=True)
 
 
 def test_la_paire_absente_echoue_avant_la_passe_actuelle(tmp_path, monkeypatch):

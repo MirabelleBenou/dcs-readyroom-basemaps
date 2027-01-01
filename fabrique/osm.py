@@ -267,11 +267,16 @@ def charger(fichiers, magasin, emprise_merc, travail, couvre=None, journal=print
     """Première passe : range dans le magasin les entités retenues. `couvre(texte)` dit si la pile de polices écrit ce
     texte (un nom dont un caractère manque aux deux polices ne s'écrit pas). `exclusions` : la clé du même nom du
     descripteur (ou None : rien ne change). `frontieres_seules` : un théâtre dessiné depuis les données de DCS World ne
-    prend à OpenStreetMap que les frontières (ni lieux, ni aires, ni routes, ni cours d'eau, ni rail, ni pistes).
+    prend à OpenStreetMap que les frontières (ni lieux, ni aires, ni routes, ni cours d'eau, ni rail, ni pistes) : les
+    règles `autoroutes` n'ont alors pas d'objet, elles ne sont ni appliquées ni exigées.
     Rend une `Lecture`."""
     lecture = Lecture()
     ex = None
     if exclusions is not None:
+        if frontieres_seules and exclusions.get("autoroutes"):
+            journal("exclusions : %d règles `autoroutes` sans objet (seules les frontières sont lues) : ni appliquées ni "
+                    "exigées" % len(exclusions["autoroutes"]))
+            exclusions = {cle: v for cle, v in exclusions.items() if cle != "autoroutes"}
         ex = Exclusions(exclusions)
         debut_rel = time.monotonic()
         ex.lire_relations(fichiers)

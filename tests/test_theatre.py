@@ -132,6 +132,47 @@ DCS_SYRIA = {
     "relief_sha256": "5c45b5ae2c4a0e77bdf186d38be099860c191c1b78edfd4dfb66ada5d7b2c533",
     "villes_controle": ["Damascus", "Aleppo", "Beirut", "Homs", "Hama", "Latakia", "Tartus", "Adana", "Mersin", "Nicosia",
                         "Larnaca", "Haifa"]}
+DCS_GERMANYCW = {
+    "edition": {"url": "https://github.com/MirabelleBenou/dcs-airfield-charts/releases/download/AC-V1.19.0/DCS_Airfield_Charts_GermanyColdWar_layers_20270101.zip",
+                "sha256": "c0cb9710224852db69c6d7e9eb643e87741e00cb71bf2cb616bbbaee2cd881c8"},
+    "relief_sha256": "e6d5cfe04b17ec99430c7212ab1e8d76751287a2ec2e586c24a25d32c6bfd505",
+    "villes_controle": [
+        "Berlin", "Hamburg", "Leipzig", "Hannover", "Bremen", "Magdeburg", "Erfurt", "Rostock", "Kassel", "Frankfurt",
+        "Cologne", "Copenhagen"],
+    "noms": {"bourgs": "tous",
+             "villes": [
+                "Berlin", "Hamburg", "Bremen", "Hannover", "Leipzig", "Magdeburg", "Erfurt", "Rostock", "Kassel",
+                "Frankfurt", "Cologne", "Bonn", "Dusseldorf", "Stuttgart", "Mannheim", "Karlsruhe", "Strasbourg",
+                "Copenhagen", "Malmo", "Szczecin", "Lubeck", "Schwerin", "Braunschweig", "Bielefeld", "Mainz",
+                "Wurzburg"],
+             "exclus": [
+                "Ennepe Dam", "Sorpe Dam", "Edersee Dam", "Anlage Mulheim-Karlich", "Burg Desenberg",
+                "Heidelberg Castle", "Altena Castle", "Poppelsdorf Castle", "Stadthaus Bonn", "Basilica of St. Cunibert",
+                "Colonius", "Leipzig Trade Fair", "Leipzig Hauptbahnhof", "City-Hochhaus",
+                "Monument to the Battle of the Nations", "Hyllie Watertower", "Valentin", "Hammershus",
+                "Joseph_Joffre_monument", "Malmo_Castle", "Bremerhaven Lighthouse", "Palais du Rhin",
+                "Palais universitaire de Strasbourg", "Stuttgart Altes Schloss", "Stuttgart Hauptbahnhof",
+                "Stammheim prison", "Fernsehturm Stuttgart", "Schwerin Castle", "Kuntshalle Bremen",
+                "Wasserturm Prenzlauer Berg", "Charlottenburg", "Teufelsberg", "Berliner Funkturm", "Fernmeldeturm",
+                "Spandau Prison", "Victory Column", "Reichstag", "Brandenburg Gate", "Fernsehturm", "Bismarck monument",
+                "Paulskirche", "Silberturm", "Europaturm", "Alte Oper", "Magdeburg tank training ground",
+                "Wittstock tank training ground", "GSFG Headquarters", "Baumholder tank training ground",
+                "Ordurf tank training ground", "Hammelburg tank training ground", "Bergen-Hohne tank training ground"]}}
+DCS_CAUCASUS = {
+    "edition": {"url": "https://github.com/MirabelleBenou/dcs-airfield-charts/releases/download/AC-V1.19.0/DCS_Airfield_Charts_Caucasus_layers_20261231.zip",
+                "sha256": "36baff0049b98c9bff488b53f9f62c42e129b45e1ccccf9f82d346d7ee4c0c79"},
+    "relief_sha256": "f04a891e048b1009863517b535193d46d3a5b7474dccdbe6375edd6cc5565ed1",
+    "villes_controle": [
+        "SOCHI", "NOVOROSSIYSK", "KRASNODAR", "MAYKOP", "TBILISI", "KUTAISI", "SUKHUMI", "MOZDOK", "VLADIKAVKAZ", "GORI",
+        "POTI", "ZUGDIDI"],
+    "noms": {"bourgs": "capitales",
+             "villes": [
+                "TBILISI", "KUTAISI", "BATUMI", "SUKHUMI", "POTI", "ZUGDIDI", "GORI", "TSKHINVALI", "KRASNODAR", "SOCHI",
+                "NOVOROSSIYSK", "MAYKOP", "CHERKESSK", "PYATIGORSK", "NAL'CHIK", "VLADIKAVKAZ", "MOZDOK", "GELENDZHIK",
+                "ANAPA", "TUAPSE", "MINERAL'NYE VODY"],
+             "exclus": [
+                "ZAGES", "Aguy_Shapsug", "Bzybta 3-y km", "Kvemo-", "Zemo-", "h.im.Lenina", "im.Tel'mana",
+                "settlement workers", "svh.Horshi", "svh.Kohora", "svh.Nasakirali", "Sett. Sheripova", "Redant 1st"]}}
 
 
 def test_les_trois_theatres():
@@ -144,11 +185,10 @@ def test_les_trois_theatres():
         with open(os.path.join(RACINE, "theatres", nom + ".json"), encoding="utf-8") as f:
             brut = json.load(f)
         assert {k: v for k, v in brut.items() if k not in ("exclusions", "dcs")} == attendu
-        if nom == "syria":
-            assert brut["dcs"] == DCS_SYRIA
-        else:
-            assert "dcs" not in brut
+        porte = {"syria": DCS_SYRIA, "germanycw": DCS_GERMANYCW, "caucasus": DCS_CAUCASUS}[nom]
+        assert brut["dcs"] == porte
         d = charger_descripteur(nom)
+        assert d.dcs == porte
         assert d.bloc_zoom == 8
         assert d.em_wgs.geom_type == "Polygon"
         assert s_min <= surface_km2(d.em_wgs) <= s_max

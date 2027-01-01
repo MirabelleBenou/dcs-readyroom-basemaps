@@ -14,8 +14,12 @@ A built basemap names the exact commit of the factory in its `manifeste.json`; t
 ## Unreleased
 
 ### Added
+- The Caucasus and Cold War Germany are now drawn from the game-data editions of their map layers (Airfield Charts AC-V1.19.0) and the game's relief; their borders still come from OpenStreetMap.
 - Place names of a theatre drawn from DCS World data can follow a rule of its own: the `noms` key of its descriptor lists the cities, says which other names are written, and which are left out. Without it, nothing changes.
 - Editions of map layers in the `couches-dcs-v1.4` format are read, next to `couches-dcs-v1.3`; their optional border file is checked and not drawn.
+
+### Fixed
+- The motorway exclusions of a theatre drawn from DCS World data, which takes only its borders from OpenStreetMap, no longer stop the build.
 
 ## BM-V0.6.0 — 2026-12-18
 

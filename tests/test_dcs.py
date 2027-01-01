@@ -234,9 +234,9 @@ def test_un_descripteur_sans_dcs_se_charge_comme_avant_et_celui_qui_le_porte_aus
         th.charger_descripteur("mini", str(r))
 
 
-def test_seul_syria_porte_dcs():
+def test_seuls_syria_germanycw_et_caucasus_portent_dcs():
     for nom in th.lister_descripteurs():
-        if nom == "syria":
+        if nom in ("syria", "germanycw", "caucasus"):
             assert th.charger_descripteur(nom).dcs is not None, nom
         else:
             assert th.charger_descripteur(nom).dcs is None, nom
@@ -717,6 +717,16 @@ def test_edition_au_mauvais_sha256_refusee(refus, monkeypatch):
     with pytest.raises(TheatreErreur, match="refusée"):
         lancer(refus, monkeypatch, desc=mauvais, relief_dcs=refus["relief"])
     assert os.listdir(refus["tmp"] / "travail") == [] and os.listdir(refus["tmp"] / "cache" / "dcs") == []
+    assert not os.path.exists(refus["tmp"] / "parent" / "sortie")
+
+
+def test_les_noms_du_descripteur_arrivent_a_la_lecture(refus, monkeypatch):
+    d = refus["desc"]
+    mauvais = th.Descripteur(d.nom, d.emprise_relative, d.emprise, d.osm, d.bloc_zoom, d.em_wgs, None,
+                             dict(d.dcs, noms={"villes": ["Atlantide"], "bourgs": "tous"}))
+    with pytest.raises(TheatreErreur, match="nom absent : `noms.villes` : Atlantide"):
+        lancer(refus, monkeypatch, desc=mauvais, relief_dcs=refus["relief"])
+    assert os.listdir(refus["tmp"] / "travail") == []
     assert not os.path.exists(refus["tmp"] / "parent" / "sortie")
 
 
