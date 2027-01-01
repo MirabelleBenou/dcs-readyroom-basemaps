@@ -16,7 +16,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from conftest import RACINE
 from test_dcs import (NOMS, URL_ED, URL_OSM, ecrire_relief, sha, au_manifeste, ecrire_edition, em_merc, feature, ligne, lire, poly, rect, une_cle_dcs)
 
-from fabrique import bandes, dcs, glyphes, licence, merc, reliefdcs, sprite, styletpc, terrain, theatre as th, tpc
+from fabrique import bandes, dcs, glyphes, licence, merc, reliefdcs, sprite, style, styletpc, terrain, theatre as th, tpc
 from fabrique import fabriquer as fab
 from fabrique.verifier import citations_absentes, controles
 from fabrique.magasin import Magasin
@@ -341,9 +341,12 @@ PILES_DE_LA_REFERENCE = {"Archivo SemiBold": "Lieu", "Archivo Medium": "LieuFin"
                          "Jost SemiBold": "Aero"}
 
 
+BLANCS_EN_SIX_CHIFFRES = {"routes-b": "line-color", "gratl-n": "text-halo-color", "gratl-e": "text-halo-color"}
+
+
 def retour_a_la_reference(couches):
-    """Défait les seules différences du portage : les sources, les noms de lieux, le rang, les piles de polices et la couche
-    des frontières."""
+    """Défait les seules différences du portage : les sources, la propriété `nom` des lieux, le rang, les piles de polices,
+    la couche des frontières, et les trois blancs que la référence écrit `#fff`."""
     out = []
     for c in copy.deepcopy(couches):
         if c["id"] == "frontieres":
@@ -359,6 +362,10 @@ def retour_a_la_reference(couches):
                 assert c["filter"][1] == ["get", "rang"] and c["layout"]["text-field"] == ["get", "nom"]
                 c["filter"][1] = ["get", "c"]
                 c["layout"]["text-field"] = ["get", "n"]
+        if c["id"] in BLANCS_EN_SIX_CHIFFRES:
+            cle = BLANCS_EN_SIX_CHIFFRES[c["id"]]
+            assert c["paint"][cle] == "#ffffff"
+            c["paint"][cle] = "#fff"
         if "text-font" in c.get("layout", {}):
             c["layout"]["text-font"] = [PILES_DE_LA_REFERENCE[f] for f in c["layout"]["text-font"]]
         out.append(c)
@@ -405,6 +412,27 @@ def test_la_licence_de_l_habit():
     assert licence.paragraphes([], dcs=True)[1] == licence.POLICES
 
 
+# ---------------------------------------------------------------------- la syntaxe des couleurs d'un `match`
+def couche_match(*valeur):
+    return {"layers": [{"id": "x", "paint": {"fill-color": list(valeur)}}]}
+
+
+def test_les_etiquettes_d_un_match_ne_sont_pas_des_couleurs():
+    for etiquette in ("mer", "#fff", ["mer", "lac"]):
+        assert style.couleurs_invalides(couche_match("match", ["get", "t"], etiquette, "#aabbcc", "rgb(1,2,3)")) == []
+    imbrique = ["match", ["get", "t"], "mer", ["match", ["get", "u"], "red", "#aabbcc", "#001122"], "#ddeeff"]
+    assert style.couleurs_invalides(couche_match(*imbrique)) == []
+
+
+@pytest.mark.parametrize("mauvaise", ["#fff", "red", "hsl(1, 2%, 3%)"])
+def test_une_mauvaise_couleur_rendue_par_un_match_ou_par_defaut_est_refusee(mauvaise):
+    for valeur in (("match", ["get", "t"], "mer", mauvaise, "#aabbcc"),
+                   ("match", ["get", "t"], "mer", "#aabbcc", mauvaise),
+                   ("match", ["get", "t"], "mer", "#aabbcc", "lac", mauvaise, "#001122"),
+                   ("match", ["get", "t"], "mer", ["match", ["get", "u"], 1, mauvaise, "#001122"], "#aabbcc")):
+        assert style.couleurs_invalides(couche_match(*valeur)) == [("x", "fill-color", mauvaise)], valeur
+
+
 # ---------------------------------------------------------------------- une petite fabrication de bout en bout
 def fabriquer_tpc(jeu, tmp, bloc_zoom):
     """`fabriquer`, qui ne vérifie pas le dossier : le test le fait lui-même."""
@@ -436,14 +464,6 @@ def test_la_petite_fabrication(carte):
     assert sorted(os.listdir(os.path.join(carte, "glyphs"))) == sorted(n for n, _ in glyphes.POLICES_TPC)
 
 
-def test_la_petite_fabrication_ne_trouve_au_verificateur_que_la_syntaxe_des_couleurs(carte):
-    _, res = controles(carte, journal=lambda *a: None)
-    attendus = {"la couleur %r (couche %s, " % (v, c) for v, c in
-                (("mer", "eau"), ("#fff", "routes-b"), ("#fff", "gratl-n"), ("#fff", "gratl-e"))}
-    assert len(res["echecs"]) == 2 * len(attendus), res["echecs"]
-    assert all("n'est ni #rrggbb" in e and any(a in e for a in attendus) for e in res["echecs"]), res["echecs"]
-
-
 def test_une_image_ou_une_police_citee_et_absente_se_voit(carte):
     st = json.load(open(os.path.join(carte, "style-clair.json")))
     assert citations_absentes(carte, st) == []
@@ -451,8 +471,6 @@ def test_une_image_ou_une_police_citee_et_absente_se_voit(carte):
     assert len(citations_absentes(carte, st)) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="le style porté à l'identique écrit des couleurs en trois chiffres, que la règle "
-                                       "de syntaxe du vérificateur refuse : à trancher")
 def test_la_petite_fabrication_passe_verifier(carte):
     ok, res = controles(carte, journal=lambda *a: None)
     assert ok, res["echecs"]

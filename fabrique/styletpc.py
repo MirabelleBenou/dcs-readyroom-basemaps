@@ -101,7 +101,7 @@ def couches():
                     {"fill-color": "#26221c", "fill-opacity": _z(11.3, 0, 12, 0.85)}, minzoom=11.3))
     # les routes, le rail, les lignes électriques
     ajouter(_couche("routes-b", "line", "routes",
-                    {"line-color": "#fff", "line-width": _z(10.5, 2.6, 13, 7), "line-opacity": _z(10.5, 0, 11.5, 0.8)},
+                    {"line-color": "#ffffff", "line-width": _z(10.5, 2.6, 13, 7), "line-opacity": _z(10.5, 0, 11.5, 0.8)},
                     minzoom=10.5, layout=rond))
     ajouter(_couche("routes", "line", "routes",
                     {"line-color": "#701e0e", "line-width": _z(7, 0.7, 9, 1.4, 11, 2.1, 13, 4)}, layout=rond))
@@ -169,7 +169,7 @@ def couches():
     # les étiquettes du graticule, les altitudes de sécurité
     for k, ancre, decalage in (("n", "bottom-right", [-0.6, -0.15]), ("e", "top-left", [0.4, 0.25])):
         ajouter(_couche("gratl-%s" % k, "symbol", "gratl",
-                        {"text-color": "#232326", "text-halo-color": "#fff", "text-halo-width": 1.2},
+                        {"text-color": "#232326", "text-halo-color": "#ffffff", "text-halo-width": 1.2},
                         filter=_egal("k", k),
                         layout={"text-field": _get("n"), "text-font": FIN, "text-size": _z(7, 10, 11, 14),
                                 "text-anchor": ancre, "text-offset": decalage}))

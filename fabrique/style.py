@@ -235,13 +235,16 @@ _CLES_COULEUR = ("-color", "-halo-color")
 
 def _chaines(v):
     """Les chaînes d'une valeur de style qui peuvent être des couleurs : l'opérateur d'une expression (son premier
-    élément) et le nom d'une propriété lue par `get` n'en sont pas."""
+    élément) et le nom d'une propriété lue par `get` n'en sont pas ; d'un `match`, seules les valeurs rendues et la valeur
+    par défaut se lisent (ni l'entrée ni les étiquettes)."""
     if isinstance(v, str):
         yield v
     elif isinstance(v, (list, tuple)):
         reste = v[1:] if v and isinstance(v[0], str) else v
         if v and v[0] == "get":
             return
+        if v and v[0] == "match":
+            reste = [*v[3:-1:2], v[-1]]          # ["match", entrée, étiquette, valeur, ..., défaut]
         for x in reste:
             yield from _chaines(x)
     elif isinstance(v, dict):
