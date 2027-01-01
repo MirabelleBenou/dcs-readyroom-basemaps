@@ -27,6 +27,12 @@ GLO90_COURT = "Copernicus WorldDEM-90 © DLR e.V., © Airbus DS"
 # JetBrains Mono : celui de l'en-tête de sa licence OFL.
 POLICES = ("Special Elite © Brian J. Bonislawsky DBA Astigmatic (AOETI), Apache License 2.0; "
            "JetBrains Mono © The JetBrains Mono Project Authors, SIL Open Font License 1.1")
+# l'habit `tpc` : les détenteurs des en-têtes des licences OFL, dans polices/
+POLICES_TPC = ("Archivo © The Archivo Project Authors, SIL Open Font License 1.1; "
+               "Jost © The Jost Project Authors, SIL Open Font License 1.1")
+BATIMENTS = "Building footprints read on the F10 map tiles published by the DCS Olympus project."
+TPC_RELIEF_COURT = ("© DCS World, Eagle Dynamics SA · Safety altitudes count the terrain only: no mast, tower or power "
+                    "line")
 CODE = "MIT License"
 CODE_DETENTEUR = "Copyright (c) 2026 MirabelleBenou"
 
@@ -36,10 +42,12 @@ def sources_relief(entrees_relief):
     return {e["source"] for e in entrees_relief if e.get("source") in ("glo30", "glo90")}
 
 
-def paragraphes(entrees_relief, dcs=False):
+def paragraphes(entrees_relief, dcs=False, habit=None, batiments=False):
     """Les paragraphes de LICENCE.txt, dans l'ordre ; une source absente du manifeste n'a pas de paragraphe. Un théâtre
     dessiné depuis les données de DCS World (`dcs`) n'a ni le paragraphe d'OpenStreetMap seul ni ceux de Copernicus."""
     src = sources_relief(entrees_relief)
+    if dcs and habit == "tpc":
+        return [DCS_LONG] + ([BATIMENTS] if batiments else []) + [POLICES_TPC, CODE, CODE_DETENTEUR]
     if dcs:
         return [DCS_LONG, POLICES, CODE, CODE_DETENTEUR]
     p = [OSM_LONG]
@@ -51,12 +59,14 @@ def paragraphes(entrees_relief, dcs=False):
     return p
 
 
-def texte(entrees_relief, dcs=False):
-    return "\n\n".join(paragraphes(entrees_relief, dcs)) + "\n"
+def texte(entrees_relief, dcs=False, habit=None, batiments=False):
+    return "\n\n".join(paragraphes(entrees_relief, dcs, habit, batiments)) + "\n"
 
 
-def attributions_courtes(entrees_relief, dcs=False):
+def attributions_courtes(entrees_relief, dcs=False, habit=None):
     """Les attributions des sources du style : {"fond": ..., "relief": ...}."""
+    if dcs and habit == "tpc":
+        return {"fond": DCS_COURT, "relief": TPC_RELIEF_COURT}
     if dcs:
         return {"fond": DCS_COURT, "relief": DCS_COURT}
     src = sources_relief(entrees_relief)

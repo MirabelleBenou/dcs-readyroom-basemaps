@@ -7,7 +7,7 @@ import os
 import platform
 import subprocess
 
-from . import bandes, derive, osm, terrain
+from . import bandes, derive, osm, terrain, tpc
 from .sources import sha256_fichier
 
 DEPENDANCES = ("numpy", "scipy", "shapely", "pyproj", "rasterio", "osmium", "contourpy", "mapbox-vector-tile",
@@ -74,13 +74,36 @@ def reglages():
     }
 
 
+def reglages_tpc():
+    """Les réglages de l'habit `tpc` : rien n'y tremble."""
+    return {
+        "bandes": [list(b) for b in bandes.BANDES],
+        "zooms_fond": [bandes.ZOOM_MIN_FOND, bandes.ZOOM_MAX_FOND],
+        "zooms_relief": [bandes.ZOOM_MIN_RELIEF, bandes.ZOOM_MAX_RELIEF],
+        "tolerance_px": bandes.TOLERANCE_PX,
+        "cellules": {"%d-%d" % b: {"zoom_cellule": z, "niveau_relief": n} for b, (z, n) in derive.PARAMS.items()},
+        "courbes": {"lissage_m": tpc.LISSAGE_M, "boucle_min_m": tpc.BOUCLE_MIN_M,
+                    "boucle_min_250_m": tpc.BOUCLE_MIN_250_M, "teintes_ft": list(tpc.NIVEAUX_TEINTES)},
+        "villes": {"cellule_m": tpc.CELLULE_VILLE_M, "flou_m": tpc.FLOU_VILLE_M, "seuil": tpc.SEUIL_DENSITE,
+                   "trou_km2": tpc.TROU_KM2, "min_km2": tpc.VILLE_MIN_KM2, "simplification_m": tpc.SIMPLIFICATION_VILLE_M},
+        "bois": {"fermeture_m": tpc.BOIS_FERMETURE_M, "ouverture_m": tpc.BOIS_OUVERTURE_M,
+                 "altitude_ft": tpc.BOIS_ALTITUDE_FT, "min_km2": tpc.BOIS_MIN_KM2},
+        "cotes": {"rayon_m": tpc.COTE_RAYON_M, "denivele_m": tpc.COTE_DENIVELE_M},
+        "securite": {"pas_degres": tpc.MEF_PAS, "marge_ft": tpc.MEF_MARGE_FT, "min_ft": tpc.MEF_MIN_FT},
+        "ombrage": {"echelles": [list(e) for e in tpc.ECHELLES], "azimut": tpc.AZIMUT, "hauteur": tpc.HAUTEUR},
+        "tuile_relief_px": 512,
+        "etendue_mvt": 4096,
+    }
+
+
 def construire(racine, emprise, osm_entrees, relief, polices, nom_emprise, noms=None, execution=None, commit=None,
-               theatre=None, dcs=None):
+               theatre=None, dcs=None, habit=None):
     """Rend le manifeste (dict). `emprise` : {fichier, sha256, taille, geometrie}. `noms` : les noms écrits et tus par classe
     (le résultat de la lecture). `execution` : ce qui dépend de la machine ou du découpage (zoom pivot, durée, mémoire) :
     hors de la partie comparable. `commit` : le commit de la fabrique, donné (sinon Git le dit) ; `theatre` : le nom du
     théâtre (`entrees.theatre`) ; `dcs` : pour un théâtre dessiné depuis les données de DCS World, l'entrée `entrees.dcs`
-    (l'édition, le relief du jeu, le seuil des forêts claires, les éléments coupés à l'emprise ; pas d'entrée Copernicus)."""
+    (l'édition, le relief du jeu, le seuil des forêts claires, les éléments coupés à l'emprise ; pas d'entrée Copernicus) ;
+    `habit` : l'habit du théâtre (clé `habit` du manifeste, absente pour la carte « papier »)."""
     entrees = {
         "emprise": emprise,
         "osm": osm_entrees,
@@ -91,17 +114,20 @@ def construire(racine, emprise, osm_entrees, relief, polices, nom_emprise, noms=
         entrees["theatre"] = theatre
     if dcs is not None:
         entrees["dcs"] = dcs
-    return {
+    m = {
         "fabrique_le": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fabrique": commit if commit is not None else commit_fabrique(racine),
         "python": platform.python_version(),
         "dependances": versions(),
         "bibliotheques": bibliotheques(),
-        "reglages": reglages(),
+        "reglages": reglages() if habit is None else reglages_tpc(),
         "entrees": entrees,
         "noms": noms if noms is not None else {},
         "execution": execution if execution is not None else {},
     }
+    if habit is not None:
+        m["habit"] = habit
+    return m
 
 
 def partie_comparable(m):

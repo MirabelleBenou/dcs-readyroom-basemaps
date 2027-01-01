@@ -1,4 +1,5 @@
-"""Le sprite : grain du papier (clair et sombre), hachures des localités, arbres, barbules du rail."""
+"""Le sprite : grain du papier (clair et sombre), hachures des localités, arbres, barbules du rail. Et les images de l'habit
+`tpc` : barbule, pylône, terrain, point, cercle (mêmes noms de fichiers)."""
 import io
 import json
 import os
@@ -120,6 +121,61 @@ def images(ratio):
     ]
 
 
+# ---------------------------------------------------------------------- les images de l'habit `tpc`
+SUR_TPC = 8
+TPC_BLEU = (0x2e, 0x2e, 0x7f)
+TPC_RAIL = (0x1c, 0x1c, 0x1e)
+TPC_NOIR = (0x1a, 0x1a, 0x1a)
+BLANC = (0xff, 0xff, 0xff)
+
+
+def _dessin(w, h, ratio, formes):
+    """Une image de w x h points au rapport `ratio` : des formes posées l'une sur l'autre, chacune (couleur, genre, boîte en
+    points), `genre` : "rectangle" ou "disque"."""
+    from PIL import ImageDraw
+    taille = (w * ratio, h * ratio)
+    k = ratio * SUR_TPC
+    rgb = np.zeros((taille[1], taille[0], 3), dtype="float64")
+    alpha = np.zeros((taille[1], taille[0]), dtype="float64")
+    for couleur, genre, boite in formes:
+        masque = Image.new("L", (taille[0] * SUR_TPC, taille[1] * SUR_TPC), 0)
+        d = ImageDraw.Draw(masque)
+        x0, y0, x1, y1 = (round(v * k) for v in boite)
+        (d.rectangle if genre == "rectangle" else d.ellipse)([x0, y0, x1 - 1, y1 - 1], fill=255)
+        a = np.asarray(masque.resize(taille, Image.BOX), dtype="float64") / 255.0
+        total = a + alpha * (1 - a)
+        rgb = (np.array(couleur, dtype="float64") * a[..., None] + rgb * (alpha * (1 - a))[..., None]) \
+            / np.maximum(total, 1e-9)[..., None]
+        alpha = total
+    out = np.zeros((taille[1], taille[0], 4), dtype="uint8")
+    out[..., :3] = np.rint(rgb).astype("uint8")
+    out[..., 3] = np.rint(alpha * 255).astype("uint8")
+    return Image.fromarray(out, "RGBA")
+
+
+def _barre(x, y0, y1, largeur):
+    return (x - largeur / 2, y0, x + largeur / 2, y1)
+
+
+def _rond(cx, cy, r):
+    return (cx - r, cy - r, cx + r, cy + r)
+
+
+def images_tpc(ratio):
+    """Les images du sprite de l'habit `tpc`, dans un ordre fixe."""
+    return [
+        ("barbule", _dessin(3, 9, ratio, [(TPC_RAIL, "rectangle", _barre(1.5, 0, 9, 1.3))])),
+        ("pylone", _dessin(13, 13, ratio, [(TPC_BLEU, "rectangle", _barre(6.5, 1, 12, 1.5)),
+                                           (TPC_BLEU, "rectangle", _barre(3.5, 3, 10, 1.5)),
+                                           (TPC_BLEU, "rectangle", _barre(9.5, 3, 10, 1.5))])),
+        ("terrain", _dessin(26, 26, ratio, [(TPC_BLEU, "disque", _rond(13, 13, 12)),
+                                            (BLANC, "rectangle", _barre(13, 3.5, 22.5, 3))])),
+        ("point", _dessin(5, 5, ratio, [(TPC_NOIR, "disque", _rond(2.5, 2.5, 1.7))])),
+        ("cercle", _dessin(9, 9, ratio, [(TPC_NOIR, "disque", _rond(4.5, 4.5, 3.6)),
+                                         (BLANC, "disque", _rond(4.5, 4.5, 2.4))])),
+    ]
+
+
 def assembler(imgs, largeur_max=1024):
     """Rangement en étagères, ordre fixe : rend (image atlas, index json)."""
     x = y = rang = 0
@@ -140,7 +196,7 @@ def assembler(imgs, largeur_max=1024):
     return atlas, place
 
 
-def ecrire_sprite(sortie):
+def ecrire_sprite(sortie, images=images):
     d = os.path.join(sortie, "sprite")
     os.makedirs(d, exist_ok=True)
     for ratio, suffixe in ((1, ""), (2, "@2x")):

@@ -137,6 +137,26 @@ def _coords(g):
                 yield from r
 
 
+def citations_absentes(dossier, style):
+    """Les images et les piles de polices qu'un style cite et que le dossier n'a pas."""
+    images = []
+    for n in ("papier.json", "papier@2x.json"):
+        with open(os.path.join(dossier, "sprite", n), encoding="utf-8") as f:
+            images.append(set(json.load(f)))
+    manques = []
+    for couche in style.get("layers", []):
+        for bloc in ("paint", "layout"):
+            for cle, v in couche.get(bloc, {}).items():
+                if cle == "icon-image" or cle.endswith("-pattern"):
+                    if not isinstance(v, str) or not all(v in i for i in images):
+                        manques.append("image absente du sprite : %r (couche %s)" % (v, couche.get("id")))
+                if cle == "text-font":
+                    pile = ",".join(v)
+                    if not os.path.isfile(os.path.join(dossier, "glyphs", pile, "0-255.pbf")):
+                        manques.append("police absente des glyphes : %r (couche %s)" % (pile, couche.get("id")))
+    return manques
+
+
 def controles(dossier, journal=print):
     """Rend (ok, resultats) ; resultats est un dict des mesures."""
     res = {"echecs": []}
@@ -179,6 +199,11 @@ def controles(dossier, journal=print):
     distincts = {"city": set(), "town": set()}
     n_tuiles = hors_emprise_tuile = hors_marge = 0
     parametres = {"y_coord_down": True}
+    habit = m.get("habit")
+    if habit not in (None, "tpc"):
+        echec("manifeste.json : habit inconnu : %r" % (habit,))
+    tpc = habit == "tpc"
+    piles_noms = glyphes.PILES_NOMS_TPC if tpc else (glyphes.NOM_PILE,)
     for z, x, y, data in lire_tuiles(chemin_fond):
         n_tuiles += 1
         bt = box(*merc.bornes_tuile(z, x, y))
@@ -228,10 +253,11 @@ def controles(dossier, journal=print):
             texte = nom + (nom.upper() if classe == "city" else "")
             for c in sorted(set(texte)):
                 debut = ord(c) // 256 * 256
-                f = os.path.join(dossier, "glyphs", glyphes.NOM_PILE, "%d-%d.pbf" % (debut, debut + 255))
-                if not os.path.isfile(f):
-                    echec("le nom %r demande la plage de glyphes %d-%d, absente de la pile %s"
-                          % (nom, debut, debut + 255, glyphes.NOM_PILE))
+                for pile in piles_noms:
+                    f = os.path.join(dossier, "glyphs", pile, "%d-%d.pbf" % (debut, debut + 255))
+                    if not os.path.isfile(f):
+                        echec("le nom %r demande la plage de glyphes %d-%d, absente de la pile %s"
+                              % (nom, debut, debut + 255, pile))
     journal("noms : %d villes et %d bourgs écrits, %d et %d tus (par classe : %s)"
             % (res["noms"]["city"]["ecrits"], res["noms"]["town"]["ecrits"], res["noms"]["city"]["tus"],
                res["noms"]["town"]["tus"], json.dumps(res["noms"], sort_keys=True)))
@@ -272,7 +298,8 @@ def controles(dossier, journal=print):
         for cle in ("seuil_foret_claire", "coupes_a_l_emprise"):
             if cle not in d:
                 echec("manifeste.json : entrees.dcs.%s absent" % cle)
-    attendus = licence.paragraphes(m["entrees"]["relief"], dcs)
+    batiments = "batiments.geojson.gz" in (m["entrees"].get("dcs") or {}).get("elements", {})
+    attendus = licence.paragraphes(m["entrees"]["relief"], dcs, habit, batiments)
     for a in attendus:
         if a not in paras:
             echec("paragraphe absent de LICENCE.txt : %s…" % a[:60])
@@ -281,7 +308,7 @@ def controles(dossier, journal=print):
         echec("LICENCE.txt porte le paragraphe GLO-90 sans dalle GLO-90 au manifeste")
     if "glo30" not in src and licence.GLO30_LONG in paras:
         echec("LICENCE.txt porte le paragraphe GLO-30 sans dalle GLO-30 au manifeste")
-    att = licence.attributions_courtes(m["entrees"]["relief"], dcs)
+    att = licence.attributions_courtes(m["entrees"]["relief"], dcs, habit)
     sts = {}
     for t in ("clair", "sombre"):
         with open(os.path.join(dossier, "style-%s.json" % t), encoding="utf-8") as f:
@@ -292,11 +319,17 @@ def controles(dossier, journal=print):
                       % (nom, t, sts[t]["sources"][nom].get("attribution"), attendu))
     journal("mentions : %d paragraphes de LICENCE.txt conformes ; attributions courtes des deux styles conformes" % len(attendus))
 
-    # --- critère 4 : le fond se tait
+    # --- l'habit `tpc` : chaque image et chaque police citées par les styles existent
+    if tpc:
+        for t, s in sts.items():
+            for manque in citations_absentes(dossier, s):
+                echec("style %s : %s" % (t, manque))
+
+    # --- critère 4 : le fond se tait (le plafond de saturation ne vaut pas pour la carte de pilotage)
     for t, s in sts.items():
         for couche, cle, texte in stylemod.couleurs_invalides(s):
             echec("style %s : la couleur %r (couche %s, %s) n'est ni #rrggbb ni rgb()/rgba()" % (t, texte, couche, cle))
-        trop = stylemod.sature(s)
+        trop = None if tpc else stylemod.sature(s)
         if trop:
             echec("style %s : couleurs au-delà de 60 %% de saturation HSL : %s" % (t, trop))
         cs = stylemod.couleurs(s)

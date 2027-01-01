@@ -17,6 +17,11 @@ POLICES = (("Special Elite", "SpecialElite-Regular.ttf"), ("JetBrains Mono", "Je
 # que MapLibre demande pour "text-font": ["Special Elite", "JetBrains Mono"] (les noms de la pile joints par une virgule).
 PILE_NOMS = ("Special Elite", "JetBrains Mono")
 NOM_PILE = ",".join(PILE_NOMS)
+# l'habit `tpc` : une pile par police, au SDF suréchantillonné (à 24 px, les grands chiffres sortent en escalier)
+POLICES_TPC = (("Archivo SemiBold", "Archivo-SemiBold.ttf"), ("Archivo Medium", "Archivo-Medium.ttf"),
+               ("Archivo Medium Italic", "Archivo-MediumItalic.ttf"), ("Jost SemiBold", "Jost-SemiBold.ttf"))
+PILES_NOMS_TPC = ("Archivo SemiBold", "Archivo Medium")        # les piles des noms : un nom s'écrit si chacune le couvre
+SURECHANTILLON = 8
 
 
 def _varint(n):
@@ -77,6 +82,27 @@ def glyphe(font, code):
     return _glyphe_pb(code, octets.tobytes(), larg, haut, gauche, -haut_px - ASCENDANT, avance)
 
 
+def glyphe_surech(grande, font, code, s=SURECHANTILLON):
+    """Comme `glyphe`, la distance signée calculée sur un dessin `s` fois plus grand puis moyennée."""
+    ch = chr(code)
+    avance = int(round(font.getlength(ch)))
+    gauche, haut_px, droite, bas = grande.getbbox(ch, anchor="ls")
+    if droite <= gauche or bas <= haut_px:
+        return _glyphe_pb(code, None, 0, 0, 0, 0, avance)
+    x0, y0, x1, y1 = gauche // s, haut_px // s, -(-droite // s), -(-bas // s)
+    larg, haut = x1 - x0, y1 - y0
+    m = grande.getmask(ch, mode="L")
+    a = np.array(m, dtype="uint8").reshape(m.size[1], m.size[0])
+    pad = np.zeros(((haut + 2 * TAMPON) * s, (larg + 2 * TAMPON) * s), dtype="uint8")
+    oy, ox = TAMPON * s + (haut_px - y0 * s), TAMPON * s + (gauche - x0 * s)
+    pad[oy:oy + a.shape[0], ox:ox + a.shape[1]] = a
+    dedans = pad > 127
+    d = np.where(dedans, -(ndimage.distance_transform_edt(dedans) - 0.5), ndimage.distance_transform_edt(~dedans) - 0.5) / s
+    d = d.reshape(haut + 2 * TAMPON, s, larg + 2 * TAMPON, s).mean(axis=(1, 3))
+    v = np.clip(np.rint(255.0 * (1.0 - (d / RAYON + COUPURE))), 0, 255).astype("uint8")
+    return _glyphe_pb(code, v.tobytes(), larg, haut, x0, -y0 - ASCENDANT, avance)
+
+
 class Police:
     """Une police du dépôt : le dessin des glyphes et la table des caractères qu'elle porte."""
 
@@ -94,6 +120,28 @@ class Police:
 
 def charger_polices(dossier_polices):
     return {nom: Police(dossier_polices, fichier) for nom, fichier in POLICES}
+
+
+class PoliceSurech(Police):
+    """Une police de l'habit `tpc` : le même dessin, au SDF suréchantillonné."""
+
+    def __init__(self, dossier_polices, fichier):
+        super().__init__(dossier_polices, fichier)
+        self.grande = ImageFont.truetype(self.chemin, TAILLE * SURECHANTILLON, layout_engine=ImageFont.Layout.BASIC)
+
+    def glyphe(self, code):
+        if code not in self._cache:
+            self._cache[code] = glyphe_surech(self.grande, self.font, code)
+        return self._cache[code]
+
+
+def charger_polices_tpc(dossier_polices):
+    return {nom: PoliceSurech(dossier_polices, fichier) for nom, fichier in POLICES_TPC}
+
+
+def couvre_tpc(polices, texte):
+    """Un nom s'écrit dans l'habit `tpc` si chacune des piles des noms a tous ses caractères."""
+    return all(pile_couvre(polices, texte, (n,)) for n in PILES_NOMS_TPC)
 
 
 def pile_couvre(polices, texte, pile=PILE_NOMS):
@@ -141,6 +189,16 @@ def fabriquer_glyphes(dossier_polices, sortie, polices=None):
     polices = polices or charger_polices(dossier_polices)
     ecrits = []
     piles = [(("Special Elite",), PLAGES), (("JetBrains Mono",), PLAGES), (PILE_NOMS, plages_de(polices, PILE_NOMS))]
+    return _ecrire_piles(polices, piles, sortie, ecrits)
+
+
+def fabriquer_glyphes_tpc(dossier_polices, sortie, polices=None):
+    """Écrit glyphs/<police>/<début>-<fin>.pbf pour les quatre piles de l'habit `tpc`."""
+    polices = polices or charger_polices_tpc(dossier_polices)
+    return _ecrire_piles(polices, [((n,), plages_de(polices, (n,))) for n, _ in POLICES_TPC], sortie, [])
+
+
+def _ecrire_piles(polices, piles, sortie, ecrits):
     for pile, plages in piles:
         d = os.path.join(sortie, "glyphs", ",".join(pile))
         os.makedirs(d, exist_ok=True)

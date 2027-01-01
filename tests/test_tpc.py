@@ -1,5 +1,7 @@
 """L'habit `tpc` (la carte de pilotage) : la clé `habit`, les deux fichiers facultatifs des éditions `couches-dcs-v1.5`, la
 règle des villes, l'altitude de sécurité, les traits qui ne tremblent pas. Tout est synthétique ; aucun accès réseau."""
+import copy
+import hashlib
 import json
 import math
 import os
@@ -12,9 +14,11 @@ from PIL import Image
 from shapely.geometry import LineString, Point, Polygon, box
 
 from conftest import RACINE
-from test_dcs import (NOMS, URL_OSM, au_manifeste, ecrire_edition, em_merc, feature, ligne, lire, poly, rect, une_cle_dcs)
+from test_dcs import (NOMS, URL_ED, URL_OSM, ecrire_relief, sha, au_manifeste, ecrire_edition, em_merc, feature, ligne, lire, poly, rect, une_cle_dcs)
 
-from fabrique import bandes, dcs, merc, reliefdcs, theatre as th, tpc
+from fabrique import bandes, dcs, glyphes, licence, merc, reliefdcs, sprite, styletpc, terrain, theatre as th, tpc
+from fabrique import fabriquer as fab
+from fabrique.verifier import citations_absentes, controles
 from fabrique.magasin import Magasin
 from fabrique.theatre import TheatreErreur
 
@@ -329,3 +333,131 @@ def test_les_traits_ne_tremblent_pas():
 
 def test_la_source_du_relief_natif_est_celle_du_jeu():
     assert reliefdcs.Z_NATIF == 11 and reliefdcs.TUILE == 256
+
+
+# ---------------------------------------------------------------------- le style porté
+EMPREINTE_STYLE = "a03d1385a7370f5b4b5100ff8b2a8320e7dfca938f03f27003559688f9b6fdf0"
+PILES_DE_LA_REFERENCE = {"Archivo SemiBold": "Lieu", "Archivo Medium": "LieuFin", "Archivo Medium Italic": "Cote",
+                         "Jost SemiBold": "Aero"}
+
+
+def retour_a_la_reference(couches):
+    """Défait les seules différences du portage : les sources, les noms de lieux, le rang, les piles de polices et la couche
+    des frontières."""
+    out = []
+    for c in copy.deepcopy(couches):
+        if c["id"] == "frontieres":
+            continue
+        if c.get("type") == "raster":
+            assert c["source"] == "relief"
+            c["source"] = "ombrage"
+        elif "source" in c:
+            assert c["source"] == "fond"
+            couche = c.pop("source-layer")
+            c["source"] = "noms" if couche == "lieux" else couche
+            if couche == "lieux":
+                assert c["filter"][1] == ["get", "rang"] and c["layout"]["text-field"] == ["get", "nom"]
+                c["filter"][1] = ["get", "c"]
+                c["layout"]["text-field"] = ["get", "n"]
+        if "text-font" in c.get("layout", {}):
+            c["layout"]["text-font"] = [PILES_DE_LA_REFERENCE[f] for f in c["layout"]["text-font"]]
+        out.append(c)
+    return out
+
+
+def test_le_style_porte_est_celui_de_la_reference():
+    texte = json.dumps(retour_a_la_reference(styletpc.couches()), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    assert hashlib.sha256(texte.encode("utf-8")).hexdigest() == EMPREINTE_STYLE
+
+
+def test_les_frontieres_entre_l_utm_et_les_villes():
+    ids = [c["id"] for c in styletpc.couches()]
+    f = next(c for c in styletpc.couches() if c["id"] == "frontieres")
+    assert f["source-layer"] == "frontieres" and f["paint"]["line-color"] == "#232326"
+    assert ids.index("utm") < ids.index("frontieres") < ids.index("villes")
+
+
+def test_les_deux_styles_sont_du_meme_habit():
+    att = licence.attributions_courtes([], dcs=True, habit="tpc")
+    clair, sombre = styletpc.construire(att, (36.0, 35.43)), styletpc.construire(att, (36.0, 35.43), sombre=True)
+    assert clair["name"] == "tpc" and sombre["name"] == "tpc-sombre"
+    assert clair["layers"] == sombre["layers"]
+    assert clair["sources"]["relief"]["attribution"] == licence.TPC_RELIEF_COURT
+
+
+def test_les_images_et_les_polices():
+    for ratio in (1, 2):
+        im = dict(sprite.images_tpc(ratio))
+        assert list(im) == ["barbule", "pylone", "terrain", "point", "cercle"]
+        assert [i.size for i in im.values()] == [(w * ratio, h * ratio) for w, h in
+                                                 ((3, 9), (13, 13), (26, 26), (5, 5), (9, 9))]
+    polices = glyphes.charger_polices_tpc(os.path.join(RACINE, "polices"))
+    assert list(polices) == [n for n, _ in glyphes.POLICES_TPC]
+    assert glyphes.couvre_tpc(polices, "KUTAISI 45/12") and not glyphes.couvre_tpc(polices, "\u10e5")
+    assert polices["Jost SemiBold"].glyphe(ord("5")) != polices["Archivo SemiBold"].glyphe(ord("5"))
+
+
+def test_la_licence_de_l_habit():
+    sans = licence.paragraphes([], dcs=True, habit="tpc")
+    assert sans == [licence.DCS_LONG, licence.POLICES_TPC, licence.CODE, licence.CODE_DETENTEUR]
+    assert licence.paragraphes([], dcs=True, habit="tpc", batiments=True) == [
+        licence.DCS_LONG, licence.BATIMENTS, licence.POLICES_TPC, licence.CODE, licence.CODE_DETENTEUR]
+    assert licence.paragraphes([], dcs=True)[1] == licence.POLICES
+
+
+# ---------------------------------------------------------------------- une petite fabrication de bout en bout
+def fabriquer_tpc(jeu, tmp, bloc_zoom):
+    """`fabriquer`, qui ne vérifie pas le dossier : le test le fait lui-même."""
+    ed = edition_v15(tmp / "ed")
+    relief = str(tmp / "relief")
+    ecrire_relief(relief)
+    sortie = str(tmp / "sortie")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(terrain, "MerParBandes", None)
+        mp.setattr(terrain, "SourceDEM", None)
+        fab.fabriquer(jeu["emprise"], [jeu["osm"]], str(tmp / "cache"), sortie, journal=lambda *a: None,
+                      bloc_zoom=bloc_zoom,
+                      dcs={"edition_dossier": ed, "relief_dossier": relief, "villes_controle": ["Alphaville", "Betaton"],
+                           "url": URL_ED, "sha256": "a" * 64,
+                           "relief_sha256": sha(os.path.join(relief, "relief.json")), "noms": None, "habit": "tpc"})
+    return sortie
+
+
+@pytest.fixture(scope="module")
+def carte(jeu, tmp_path_factory):
+    return fabriquer_tpc(jeu, tmp_path_factory.mktemp("tpc"), 8)
+
+
+def test_la_petite_fabrication(carte):
+    assert sorted(os.listdir(carte)) == ["LICENCE.txt", "fond.pmtiles", "glyphs", "manifeste.json", "relief.pmtiles",
+                                         "sprite", "style-clair.json", "style-sombre.json"]
+    m = json.load(open(os.path.join(carte, "manifeste.json")))
+    assert m["habit"] == "tpc" and m["entrees"]["dcs"]["absents"] == []
+    assert sorted(os.listdir(os.path.join(carte, "glyphs"))) == sorted(n for n, _ in glyphes.POLICES_TPC)
+
+
+def test_la_petite_fabrication_ne_trouve_au_verificateur_que_la_syntaxe_des_couleurs(carte):
+    _, res = controles(carte, journal=lambda *a: None)
+    attendus = {"la couleur %r (couche %s, " % (v, c) for v, c in
+                (("mer", "eau"), ("#fff", "routes-b"), ("#fff", "gratl-n"), ("#fff", "gratl-e"))}
+    assert len(res["echecs"]) == 2 * len(attendus), res["echecs"]
+    assert all("n'est ni #rrggbb" in e and any(a in e for a in attendus) for e in res["echecs"]), res["echecs"]
+
+
+def test_une_image_ou_une_police_citee_et_absente_se_voit(carte):
+    st = json.load(open(os.path.join(carte, "style-clair.json")))
+    assert citations_absentes(carte, st) == []
+    st["layers"].append({"id": "x", "layout": {"icon-image": "rien", "text-font": ["Personne"]}})
+    assert len(citations_absentes(carte, st)) == 2
+
+
+@pytest.mark.xfail(strict=True, reason="le style porté à l'identique écrit des couleurs en trois chiffres, que la règle "
+                                       "de syntaxe du vérificateur refuse : à trancher")
+def test_la_petite_fabrication_passe_verifier(carte):
+    ok, res = controles(carte, journal=lambda *a: None)
+    assert ok, res["echecs"]
+
+
+def test_le_meme_fond_a_un_autre_zoom_pivot(jeu, carte, tmp_path):
+    autre = fabriquer_tpc(jeu, tmp_path, 10)
+    assert sha(os.path.join(autre, "fond.pmtiles")) == sha(os.path.join(carte, "fond.pmtiles"))
