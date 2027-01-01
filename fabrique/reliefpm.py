@@ -61,17 +61,20 @@ def encoder_webp(rgba):
     return buf.getvalue()
 
 
-def construire_relief(pyr, emprise, depot, journal=None):
+def construire_relief(pyr, emprise, depot, journal=None, tuile=tuile_relief, progres=None):
     """Écrit dans le dépôt les tuiles WebP de tous les zooms de bandes.ZOOM_MIN_RELIEF à ZOOM_MAX_RELIEF, une à une.
     Rend le nombre de tuiles. Une emprise toute en mer n'en donne aucune (le relief est alors vide, et valide)."""
     n = 0
-    for z in range(bandes.ZOOM_MIN_RELIEF, bandes.ZOOM_MAX_RELIEF + 1):
+    zooms = range(bandes.ZOOM_MIN_RELIEF, bandes.ZOOM_MAX_RELIEF + 1)
+    for z in zooms:
         x0, x1, y0, y1 = merc.tuiles_touchant(z, emprise.bounds)
         for x in range(x0, x1 + 1):
+            if progres is not None:
+                progres("tuiles du relief, zoom %d" % z, x - x0 + 1, x1 - x0 + 1)
             for y in range(y0, y1 + 1):
                 if not shapely.intersects(emprise, box(*merc.bornes_tuile(z, x, y))):
                     continue
-                rgba = tuile_relief(z, x, y, pyr, emprise)
+                rgba = tuile(z, x, y, pyr, emprise)
                 if rgba[..., 3].max() == 0:
                     continue
                 depot.ecrire(z, x, y, encoder_webp(rgba))

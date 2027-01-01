@@ -29,7 +29,8 @@ from . import merc
 from .merc import lonlat_vers_merc
 
 CONTRAT = "couches-dcs-v1.3"
-CONTRATS = (CONTRAT, "couches-dcs-v1.4")         # les formats d'édition lus
+CONTRAT_V15 = "couches-dcs-v1.5"                 # deux fichiers facultatifs de plus : `FACULTATIFS`
+CONTRATS = (CONTRAT, "couches-dcs-v1.4", CONTRAT_V15)         # les formats d'édition lus
 NOM_MANIFESTE = "MANIFESTE.json"
 ENTETE = '{"type":"FeatureCollection","features":['
 PIED = "]}"
@@ -42,7 +43,11 @@ GEOJSON = {"routes.geojson.gz": ("routes", "LineString"), "rail.geojson.gz": ("r
 CSV = ("noms.csv", "aerodromes.csv")
 FRONTIERES = "frontieres.geojson.gz"             # facultatif : des LineString, contrôlées, jamais dessinées
 FICHIERS = tuple(GEOJSON) + CSV
-PREFIXE = {"routes": "r", "rail": "f", "cours_eau": "c", "localites": "a", "eau": "e", "forets": "o", "pistes": "p"}
+# facultatifs, dans une édition `couches-dcs-v1.5` : contrôlés et comptés ; dessinés par le seul habit `tpc`
+FACULTATIFS = {"lignes_electriques.geojson.gz": ("elec", "LineString"), "batiments.geojson.gz": ("batiments", "Polygon")}
+PREFIXE = {"routes": "r", "rail": "f", "cours_eau": "c", "localites": "a", "eau": "e", "forets": "o", "pistes": "p",
+           "elec": "l", "batiments": "b"}
+HABIT_TPC = "tpc"
 
 # Les forêts claires : un élément dont la couleur #rrggbb donne min(R, G) >= S et B < G - 40 est écarté. S est un
 # paramètre de la fabrique, une valeur pour tous les théâtres.
@@ -345,6 +350,14 @@ def noms_de_l_edition(regle, agglos, noms):
     return out
 
 
+def rang_du_nom(ident, classe, noms):
+    """Le `rang` d'un nom (habit `tpc`) : 0 pour `city`, 1 pour un nom que noms.csv écrit en capitales, 2 pour un nom de
+    repli (celui d'une agglomération, ou un autre nom de noms.csv)."""
+    if classe == "city":
+        return 0
+    return 1 if ident.startswith("N") and noms[int(ident[1:])][0].isupper() else 2
+
+
 def controler_noms_regle(regle, noms):
     """Chaque nom de `villes` et d'`exclus` est dans noms.csv (nom exact). Refus unique, qui les nomme tous."""
     presents = {n for n, _, _ in noms}
@@ -453,6 +466,7 @@ class Edition:
         self.ecartes = {}                   # {fichier: éléments tout entiers hors de l'emprise (non rangés)}
         self.elements = {}                  # {fichier: éléments lus}
         self.forets_claires = 0
+        self.absents = []                   # les fichiers facultatifs que l'édition ne porte pas
         self.noms = {"city": {"ecrits": [], "tus": []}, "town": {"ecrits": [], "tus": []}}
         self.extraits = []
 
@@ -471,9 +485,39 @@ def controler_frontieres(dossier):
     return n
 
 
-def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, journal=print, seuil=None, regle_noms=None):
+def lire_facultatif(dossier, nom, magasin, emprise_merc, ed, garder):
+    """Un fichier facultatif d'une édition `couches-dcs-v1.5` : chaque élément est une Feature à la géométrie attendue, avec
+    un identifiant. `garder` (habit `tpc`) : l'élément qui touche l'emprise se range au magasin, et les coupes se comptent."""
+    couche, genre = FACULTATIFS[nom]
+    n = 0
+    if garder:
+        ed.coupes[nom] = ed.ecartes[nom] = 0
+    for elem in lire_elements(os.path.join(dossier, nom)):
+        n += 1
+        if not isinstance(elem, dict) or elem.get("type") != "Feature":
+            raise DcsErreur("édition : %s : l'élément %d n'est pas une Feature" % (nom, n))
+        ident = PREFIXE[couche] + _identifiant(elem, nom, n)
+        g = geometrie(elem, nom, ident, genre)
+        if g is None or not garder:
+            continue
+        if not shapely.contains(emprise_merc, g):
+            ed.coupes[nom] += 1
+            if not shapely.intersects(emprise_merc, g):
+                ed.ecartes[nom] += 1
+                continue
+        if not magasin.ajouter(couche, ident, {}, g):
+            raise DcsErreur("édition : %s : l'identifiant %s est en double" % (nom, ident[1:]))
+    ed.elements[nom] = n
+
+
+def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, journal=print, seuil=None, regle_noms=None,
+                 habit=None):
     """Contrôle l'édition extraite dans `dossier` et la range dans `magasin` (couches eau, cours_eau, forets, localites,
-    lieux, routes, rail, pistes). `regle_noms` : la clé `noms` du descripteur, ou None. Rend une `Edition`. Toute faute : `DcsErreur`, avant que rien ne se fabrique."""
+    lieux, routes, rail, pistes). `regle_noms` : la clé `noms` du descripteur, ou None. Rend une `Edition`. Toute faute : `DcsErreur`, avant que rien ne se fabrique.
+    `habit` = `tpc` : la mer va aussi au magasin, les lignes électriques et les bâtiments s'y rangent (couches `elec` et
+    `batiments`), les pistes gardent leur aérodrome et leur longueur, les noms portent un `rang` et les villes s'écrivent en
+    capitales. Sans lui, rien ne change."""
+    tpc = habit == HABIT_TPC
     m = charger_manifeste(dossier)
     attendus = controler_fichiers(dossier, m)
     ed = Edition(m)
@@ -512,6 +556,8 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
             if couche == "eau":
                 if props.get("type") == "mer":
                     ed.mer.append(g)
+                    if tpc and not magasin.ajouter("eau", ident, {"t": "mer"}, g):
+                        raise DcsErreur("édition : %s : l'identifiant %s est en double" % (nom, ident[1:]))
                     continue
                 if props.get("type") != "lac":
                     raise DcsErreur("édition : eau.geojson.gz : élément %s : `type` %r (`lac` ou `mer` attendu)"
@@ -522,11 +568,25 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
                 p = {"classe": "inconnue"}
             else:
                 p = {}
+            if tpc and couche == "eau":
+                p = {"t": "lac"}
+            if tpc and couche == "pistes":
+                p = {"aerodrome": props["aerodrome"].strip()}
+                longueur = props.get("longueur_m")
+                if isinstance(longueur, (int, float)) and not isinstance(longueur, bool) and math.isfinite(longueur):
+                    p["longueur_m"] = longueur
             if not magasin.ajouter(couche, ident, p, g):
                 raise DcsErreur("édition : %s : l'identifiant %s est en double" % (nom, ident[1:]))
         ed.elements[nom] = n
     if FRONTIERES in attendus:
         ed.elements[FRONTIERES] = controler_frontieres(dossier)
+    for nom in FACULTATIFS:
+        if m["contrat"] == CONTRAT_V15 and nom in attendus:
+            lire_facultatif(dossier, nom, magasin, emprise_merc, ed, tpc)
+        else:
+            ed.absents.append(nom)
+            if tpc:
+                journal("édition %s : %s absent : la carte se dessine sans lui" % (ed.nom, nom))
     # les noms
     n_noms, noms = lire_noms(dossier)
     ed.elements["noms.csv"] = n_noms
@@ -542,6 +602,11 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
         ed.nom, ", ".join("%s=%d" % (c, magasin.compte(c)) for c in PREFIXE if magasin.compte(c)), len(villes_controle)))
     # les noms écrits
     for ident, classe, nom, x, y in noms_de_l_edition(regle_noms, agglos, noms):
+        plus = {}
+        if tpc:
+            plus["rang"] = rang_du_nom(ident, classe, noms)
+            if classe == "city":
+                nom = nom.upper()
         p = Point(x, y)
         if not shapely.contains(emprise_merc, p):
             continue
@@ -550,7 +615,7 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
             ed.noms[classe]["tus"].append(ident)
             journal("nom tu : %s (%s) : un caractère manque aux deux polices" % (ident, classe))
             continue
-        if magasin.ajouter("lieux", ident, {"place": classe, "nom": nom}, p):
+        if magasin.ajouter("lieux", ident, dict(plus, place=classe, nom=nom), p):
             ed.noms[classe]["ecrits"].append((ident, nom))
     magasin.valider()
     return ed

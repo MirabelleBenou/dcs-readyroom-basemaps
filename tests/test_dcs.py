@@ -323,7 +323,7 @@ def test_un_nom_par_agglomeration_les_regles():
 
 
 @pytest.mark.parametrize("quoi,message", [
-    ("contrat", "`contrat` vaut 'couches-dcs-v0', 'couches-dcs-v1.3' ou 'couches-dcs-v1.4' est attendu"),
+    ("contrat", "`contrat` vaut 'couches-dcs-v0', 'couches-dcs-v1.3' ou 'couches-dcs-v1.4' ou 'couches-dcs-v1.5' est attendu"),
     ("sha", r"routes\.geojson\.gz : sha256 différent"),
     ("octets", r"rail\.geojson\.gz : \d+ octets"),
     ("de_trop", r"surplus\.txt : fichier que MANIFESTE\.json ne nomme pas"),
@@ -764,9 +764,9 @@ def test_les_deux_contrats(tmp_path, magasin, contrat):
     assert lire(ecrire_edition(str(tmp_path / "ed"), contrat=contrat), magasin).manifeste["contrat"] == contrat
 
 
-def test_un_troisieme_contrat_est_refuse_et_les_deux_sont_cites(tmp_path, magasin):
-    d = ecrire_edition(str(tmp_path / "ed"), contrat="couches-dcs-v1.5")
-    with pytest.raises(dcs.DcsErreur, match=r"couches-dcs-v1\.3.*couches-dcs-v1\.4"):
+def test_un_contrat_inconnu_est_refuse_et_les_trois_sont_cites(tmp_path, magasin):
+    d = ecrire_edition(str(tmp_path / "ed"), contrat="couches-dcs-v1.6")
+    with pytest.raises(dcs.DcsErreur, match=r"couches-dcs-v1\.3.*couches-dcs-v1\.4.*couches-dcs-v1\.5"):
         lire(d, magasin)
 
 

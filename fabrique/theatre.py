@@ -38,7 +38,8 @@ NOM = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 EXTENSIONS = (".osm.pbf", ".osm.gz", ".osm")
 FICHIER_URL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-CLES = ("nom", "emprise", "osm", "bloc_zoom", "exclusions", "dcs")
+CLES = ("nom", "emprise", "osm", "bloc_zoom", "exclusions", "habit", "dcs")
+HABITS = (dcsmod.HABIT_TPC,)                    # la seule valeur de la clé `habit` ; sans elle, la carte « papier »
 CLES_OBLIGATOIRES = ("nom", "emprise", "osm")
 
 
@@ -47,11 +48,12 @@ class TheatreErreur(RuntimeError):
 
 
 class Descripteur:
-    def __init__(self, nom, emprise_relative, emprise, osm, bloc_zoom, em_wgs, exclusions=None, dcs=None):
+    def __init__(self, nom, emprise_relative, emprise, osm, bloc_zoom, em_wgs, exclusions=None, dcs=None, habit=None):
         self.nom, self.emprise_relative, self.emprise = nom, emprise_relative, emprise
         self.osm, self.bloc_zoom, self.em_wgs = osm, bloc_zoom, em_wgs
         self.exclusions = exclusions            # la clé `exclusions`, validée ; None si le descripteur n'en a pas
         self.dcs = dcs                          # la clé `dcs`, validée ; None si le théâtre se dessine depuis OpenStreetMap
+        self.habit = habit                      # la clé `habit`, validée ; None : la carte « papier »
 
 
 def nom_fichier_url(url):
@@ -268,12 +270,18 @@ def charger_descripteur(nom, racine=RACINE):
                             % (fab.BLOC_ZOOM_MIN, fab.BLOC_ZOOM_MAX, bz))
     exclusions = valider_exclusions(d["exclusions"]) if "exclusions" in d else None
     dcs = valider_dcs(d["dcs"]) if "dcs" in d else None
+    habit = d.get("habit")
+    if "habit" in d:
+        if habit not in HABITS:
+            raise TheatreErreur("descripteur : `habit` doit valoir %s : %r" % (" ou ".join('"%s"' % h for h in HABITS), habit))
+        if dcs is None:
+            raise TheatreErreur("descripteur : `habit` exige la clé `dcs` (un théâtre dessiné depuis les données de DCS World)")
     try:
         em_wgs = lire_emprise(emprise)
         mgrs.verifier_hemisphere(em_wgs)
     except Exception as e:
         raise TheatreErreur("descripteur : emprise inutilisable (%s)" % e)
-    return Descripteur(nom, rel, emprise, list(osm), bz, em_wgs, exclusions, dcs)
+    return Descripteur(nom, rel, emprise, list(osm), bz, em_wgs, exclusions, dcs, habit)
 
 
 def lister_descripteurs(racine=RACINE):
@@ -641,7 +649,8 @@ def theatre(nom, sortie, travail, cache, racine=RACINE, environ=None, journal=No
                 entrees_relief = []
                 plus["dcs"] = {"edition_dossier": dossier_edition, "relief_dossier": relief_dcs,
                                "villes_controle": desc.dcs["villes_controle"], "url": ed["url"], "sha256": ed["sha256"],
-                               "relief_sha256": desc.dcs["relief_sha256"], "noms": desc.dcs.get("noms")}
+                               "relief_sha256": desc.dcs["relief_sha256"], "noms": desc.dcs.get("noms"),
+                               "habit": desc.habit}
             elif entrees_relief is None:
                 # les dalles passent par `ouvrir` (le strict, par défaut) : aucune redirection hors HTTPS ni vers un autre
                 # hôte (`fabriquer` et `sources.py` ne changent pas : on leur donne les dalles prêtes)

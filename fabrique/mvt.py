@@ -75,9 +75,10 @@ class Collecteur:
 class CollecteurDisque:
     """Les morceaux des tuiles de survol, rangés sur disque (un fichier SQLite) jusqu'à leur assemblage."""
 
-    def __init__(self, fragments):
+    def __init__(self, fragments, ordre=COUCHES):
         self.f = fragments
-        self.rang = {c: i for i, c in enumerate(COUCHES)}
+        self.ordre = ordre                  # les couches de l'habit, dans leur ordre
+        self.rang = {c: i for i, c in enumerate(ordre)}
 
     def ajouter(self, z, x, y, couche, cle, geom, props):
         self.f.ajouter(z, x, y, self.rang[couche], cle, geom, props)
@@ -88,7 +89,7 @@ class CollecteurDisque:
 
     def prendre(self, z, x, y):
         d = self.f.de_la_tuile(z, x, y)
-        return {COUCHES[r]: l for r, l in d.items()}
+        return {self.ordre[r]: l for r, l in d.items()}
 
 
 # ---------------------------------------------------------------------- répartition aux tuiles
@@ -285,7 +286,7 @@ def _erreur(z, x, y, nom, e):
     return RuntimeError("tuile %d/%d/%d, couche %s : %s: %s" % (z, x, y, nom, type(e).__name__, e))
 
 
-def encoder_tuile(z, x, y, par_couche, champs=None):
+def encoder_tuile(z, x, y, par_couche, champs=None, ordre=COUCHES):
     """Les couches d'une tuile (morceaux déjà coupés à la boîte à tampon), arrondies à la grille MVT ; None si vide.
     Les morceaux de mer de cellules voisines s'unissent (sur la grille MVT, donc sans fente) ; les arbres en double
     (deux forêts qui se recouvrent) s'écrivent une fois. `champs` : un dict qui note, par couche présente, les champs vus.
@@ -294,7 +295,7 @@ def encoder_tuile(z, x, y, par_couche, champs=None):
     taille = xmax - xmin
     ou = (z, x, y)
     couches = []
-    for nom in COUCHES:
+    for nom in ordre:
         lst = par_couche.get(nom)
         if not lst:
             continue
