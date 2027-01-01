@@ -11,7 +11,7 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
-## Unreleased
+## BM-V0.7.0 — 2027-01-01
 
 ### Added
 - The Caucasus and Cold War Germany are now drawn from the game-data editions of their map layers (Airfield Charts AC-V1.19.0) and the game's relief; their borders still come from OpenStreetMap.
