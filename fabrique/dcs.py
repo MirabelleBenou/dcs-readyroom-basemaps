@@ -299,8 +299,9 @@ def casse(nom):
 
 def noms_par_regle(regle, agglos, noms):
     """Les noms écrits selon la clé `noms` du descripteur. `agglos` et `noms` : comme `noms_par_agglomeration`.
-    Rend [(identifiant, classe, nom, x, y)] : d'abord un point par ligne de `noms.csv` retenue (identifiant `n<rang>`,
-    qui ne peut pas être celui d'une agglomération), puis, avec `bourgs` = `capitales`, un nom pour chaque agglomération
+    Rend [(identifiant, classe, nom, x, y)] : d'abord un point par ligne de `noms.csv` retenue (identifiant `N<rang>`,
+    qui ne peut pas être celui d'une agglomération et se range avant eux : à la collision des étiquettes, ces noms passent
+    avant ceux du repli), puis, avec `bourgs` = `capitales`, un nom pour chaque agglomération
     qui n'a aucun de ces points dedans ni à moins de `DISTANCE_NOM_PROCHE_M`. Les noms sont rendus à leur casse d'écriture."""
     villes, exclus = set(regle["villes"]), set(regle.get("exclus", ()))
     capitales = regle["bourgs"] == "capitales"
@@ -312,7 +313,7 @@ def noms_par_regle(regle, agglos, noms):
             continue
         else:
             classe = "town"
-        out.append(("n%06d" % rang, classe, casse(nom), x, y))
+        out.append(("N%06d" % rang, classe, casse(nom), x, y))
     if not capitales or not agglos:
         return out
     arbre = STRtree([p for _, p in agglos])

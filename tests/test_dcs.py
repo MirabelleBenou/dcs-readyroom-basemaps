@@ -857,7 +857,7 @@ def test_noms_regle_capitales(tmp_path, magasin):
     idents = [i for c in ("city", "town") for i, _ in ed.noms[c]["ecrits"]]
     assert len(set(idents)) == len(idents) == magasin.compte("lieux") == 7
     assert [i for i, n in ed.noms["town"]["ecrits"] if n == "Kappa"] == ["a3"]
-    assert all(i.startswith("n") for i in idents if i != "a3")
+    assert all(i.startswith("N") and i < "a" for i in idents if i != "a3")      # rangés avant les noms du repli
     points = {p["nom"]: g for _, p, g in magasin.entites("lieux")}
     x, y = merc.lonlat_vers_merc(35.974, 35.406)
     assert points["Nal'chik"].distance(box(x, y, x, y)) < 0.01
@@ -867,7 +867,7 @@ def test_noms_regle_tous(tmp_path, magasin):
     ed = lire_regle(tmp_path, magasin, "tous")
     assert ecrits(ed, "city") == ["Slavyansk-Na-Kubani"]
     assert ecrits(ed, "town") == ["Ab", "Deux", "Deux", "Kappa", "Nal'chik", "Petit", "Ust'-Labinsk", "Voisin", "Xy"]
-    assert all(i.startswith("n") for i, _ in ed.noms["town"]["ecrits"])
+    assert all(i.startswith("N") for i, _ in ed.noms["town"]["ecrits"])
 
 
 def test_noms_regle_stable_d_une_lecture_a_l_autre(tmp_path, magasin):
