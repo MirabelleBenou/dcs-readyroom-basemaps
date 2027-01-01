@@ -1,5 +1,6 @@
 """Glyphes MapLibre (PBF, SDF 24 px) fabriqués depuis les polices TrueType du dépôt : sans Node, sans fontnik."""
 import os
+import unicodedata
 
 import numpy as np
 from PIL import ImageFont
@@ -21,6 +22,7 @@ NOM_PILE = ",".join(PILE_NOMS)
 POLICES_TPC = (("Archivo SemiBold", "Archivo-SemiBold.ttf"), ("Archivo Medium", "Archivo-Medium.ttf"),
                ("Archivo Medium Italic", "Archivo-MediumItalic.ttf"), ("Jost SemiBold", "Jost-SemiBold.ttf"))
 PILES_NOMS_TPC = ("Archivo SemiBold", "Archivo Medium")        # les piles des noms : un nom s'écrit si chacune le couvre
+PILE_AERO_TPC = "Jost SemiBold"                                # la pile des noms d'aérodrome
 SURECHANTILLON = 8
 
 
@@ -137,6 +139,20 @@ class PoliceSurech(Police):
 
 def charger_polices_tpc(dossier_polices):
     return {nom: PoliceSurech(dossier_polices, fichier) for nom, fichier in POLICES_TPC}
+
+
+def nom_aerodrome_tpc(polices, nom):
+    """Le nom d'un aérodrome tel que l'habit `tpc` l'écrit : en capitales ; un caractère que Jost n'a pas s'écrit sans son
+    accent (décomposition NFKD, les signes diacritiques retirés). None s'il manque encore un caractère."""
+    cmap = polices[PILE_AERO_TPC].cmap
+    out = []
+    for c in nom.upper():
+        if ord(c) not in cmap:
+            c = "".join(d for d in unicodedata.normalize("NFKD", c) if not unicodedata.combining(d))
+            if any(ord(d) not in cmap for d in c):
+                return None
+        out.append(c)
+    return "".join(out).strip() or None
 
 
 def couvre_tpc(polices, texte):

@@ -16,7 +16,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from conftest import RACINE
 from test_dcs import (NOMS, URL_ED, URL_OSM, ecrire_relief, sha, au_manifeste, ecrire_edition, em_merc, feature, ligne, lire, poly, rect, une_cle_dcs)
 
-from fabrique import bandes, dcs, glyphes, licence, merc, reliefdcs, sprite, style, styletpc, terrain, theatre as th, tpc
+from fabrique import bandes, dcs, glyphes, licence, merc, mvt, reliefdcs, sprite, style, styletpc, terrain, theatre as th, tpc
 from fabrique import fabriquer as fab
 from fabrique.verifier import citations_absentes, controles
 from fabrique.magasin import Magasin
@@ -479,3 +479,176 @@ def test_la_petite_fabrication_passe_verifier(carte):
 def test_le_meme_fond_a_un_autre_zoom_pivot(jeu, carte, tmp_path):
     autre = fabriquer_tpc(jeu, tmp_path, 10)
     assert sha(os.path.join(autre, "fond.pmtiles")) == sha(os.path.join(carte, "fond.pmtiles"))
+
+
+# ---------------------------------------------------------------------- les teintes et les petites boucles écartées
+def champ_synthetique(hauteur, cote_m=6000.0, n=301):
+    """Un `tpc.Champ` écrit à la main : `hauteur(distance au centre en m au sol)` en pieds, sur un carré de `cote_m` mètres."""
+    champ = tpc.Champ.__new__(tpc.Champ)
+    champ.pas = cote_m * PAS_SOL / (n - 1)
+    champ.xs = CX + (np.arange(n) - (n - 1) / 2) * champ.pas
+    champ.ys = CY - (np.arange(n) - (n - 1) / 2) * champ.pas
+    gx, gy = np.meshgrid(champ.xs, champ.ys)
+    champ.ft = hauteur(np.hypot(gx - CX, gy - CY) / PAS_SOL).astype("float32")
+    champ.altitude_max = float(champ.ft.max())
+    champ.hors, champ._lignes, champ._generateur = None, {}, None
+    return champ
+
+
+@pytest.mark.parametrize("centre,rayon_m", [(5600.0, 300.0), (400.0, 150.0)], ids=["sommet", "creux"])
+def test_une_petite_boucle_ecartee_ne_donne_pas_sa_teinte(centre, rayon_m):
+    # un plateau à 3 000 ft, et au milieu un petit cône : ses courbes de 5 000 (sommet) ou de 2 000 et 1 000 ft (creux) font
+    # moins de 800 m, elles ne se dessinent pas. La face qui les entoure a son point représentatif en plein dedans
+    champ = champ_synthetique(lambda d: 3000.0 + (centre - 3000.0) * np.clip(1 - d / rayon_m, 0.0, None))
+    zone = box(CX - 2000 * PAS_SOL, CY - 2000 * PAS_SOL, CX + 2000 * PAS_SOL, CY + 2000 * PAS_SOL)
+    assert zone.representative_point().distance(Point(CX, CY)) < 10 * PAS_SOL
+    out = tpc.fragments(champ, (11, 12), zone, "c", 1.0 / PAS_SOL)
+    assert [p["ft"] for couche, _, _, p, _ in out if couche == "courbes" and p["ft"] in tpc.NIVEAUX_TEINTES] == []
+    faces = [(p["a"], g) for couche, _, g, p, _ in out if couche == "teintes"]
+    assert [a for a, _ in faces] == [2000]                        # le plateau : ni teinte 5000, ni perte de teinte
+    assert faces[0][1].area == pytest.approx(zone.area, rel=1e-6)
+
+
+# ---------------------------------------------------------------------- le même fond à deux zooms pivots, grands polygones
+def couronne(x, y, diametre_m, epaisseur_m, ondes=47, n=720):
+    """Un anneau au bord festonné, de `diametre_m` de diamètre (mètres Mercator) : la découpe en descendant du zoom 5 et la
+    découpe directe n'en donnent pas les mêmes octets, ce qui montre laquelle des deux a servi."""
+    a = np.linspace(0.0, 2 * math.pi, n, endpoint=False)
+    r = diametre_m / 2 / 1.12 * (1 + 0.12 * np.sin(ondes * a))
+
+    def anneau(rayon):
+        return Polygon(np.column_stack([x + rayon * np.cos(a), y + rayon * np.sin(a)]))
+
+    return anneau(r).difference(anneau(r - epaisseur_m))
+
+
+def tuiles_des_entites(magasin, em, em_wgs, pivot, dossier):
+    """Les tuiles de fond des seules entités du magasin, par les blocs et le survol de la fabrique."""
+    dossier.mkdir()
+    depot = mvt.Depot(str(dossier / "fond.tuiles"))
+    try:
+        ctx = fab.Contexte(em, em_wgs, magasin, None, depot, {}, "tpc")
+        ctx.produire_derive = lambda *a: None
+        for bloc in fab.blocs_du_pivot(pivot, em):
+            fab.traiter_bloc(ctx, bloc)
+        fab.traiter_survol(ctx, pivot, str(dossier))
+        return {k: depot.lire(*k) for k in depot.index}
+    finally:
+        depot.fermer()
+
+
+def test_de_grands_polygones_identiques_a_deux_zooms_pivots(tmp_path, magasin):
+    grand = couronne(CX, CY, 400000.0, 3000.0)
+    moyen = couronne(CX, CY, 120000.0, 20000.0)
+    magasin.ajouter("eau", "a1", {"t": "lac"}, grand)
+    magasin.ajouter("eau", "a2", {"t": "lac"}, moyen)
+    magasin.valider()
+    em = box(*shapely.union(grand, moyen).bounds).buffer(1000.0)
+    em_wgs = shapely.transform(em, lambda c: np.column_stack(merc.merc_vers_lonlat(c[:, 0], c[:, 1])))
+    a = tuiles_des_entites(magasin, em, em_wgs, 8, tmp_path / "p8")
+    b = tuiles_des_entites(magasin, em, em_wgs, 10, tmp_path / "p10")
+    assert sorted(a) == sorted(b) and len(a) > 100
+    assert [k for k in sorted(a) if a[k] != b[k]] == []
+
+
+# ---------------------------------------------------------------------- les noms d'aérodromes
+def test_le_nom_d_un_aerodrome_sans_les_accents_que_jost_n_a_pas():
+    polices = glyphes.charger_polices_tpc(os.path.join(RACINE, "polices"))
+    cmap = polices[glyphes.PILE_AERO_TPC].cmap
+    assert glyphes.nom_aerodrome_tpc(polices, "Kutaisi") == "KUTAISI"
+    assert glyphes.nom_aerodrome_tpc(polices, "Çiğli") == "ÇIĞLI"                # Jost les a : ils restent
+    absent = "\u1ea4"                                                            # A accent circonflexe et aigu
+    assert ord(absent) not in cmap
+    assert glyphes.nom_aerodrome_tpc(polices, "B" + absent) == "BA"
+    assert glyphes.nom_aerodrome_tpc(polices, "Senaki \u10e1") is None           # une lettre géorgienne : pas d'accent
+
+
+def piste(aerodrome):
+    return [feature(1, {"aerodrome": aerodrome, "piste": "09-27", "longueur_m": 1800.0, "largeur_m": 45.0},
+                    poly(rect(35.992, 35.4150, 36.008, 35.4154)))]
+
+
+def edition_aerodrome(dossier, aerodrome):
+    d = ecrire_edition(str(dossier), contrat=V15, **{"pistes.geojson.gz": piste(aerodrome)})
+    with open(os.path.join(d, "aerodromes.csv"), "w", encoding="utf-8", newline="") as f:
+        f.write("nom,oaci,lat,lon,type\n%s,,35.415,36.0,aerodrome\n" % aerodrome)
+    chemin = os.path.join(d, dcs.NOM_MANIFESTE)
+    with open(chemin, encoding="utf-8") as f:
+        m = json.load(f)
+    e = next(x for x in m["fichiers"] if x["nom"] == "aerodromes.csv")
+    with open(os.path.join(d, "aerodromes.csv"), "rb") as f:
+        octets = f.read()
+    e.update(octets=len(octets), sha256=hashlib.sha256(octets).hexdigest())
+    with open(chemin, "w", encoding="utf-8") as f:
+        json.dump(m, f)
+    return d
+
+
+def test_la_lecture_ecrit_le_nom_de_l_aerodrome_ou_refuse_en_le_nommant(tmp_path, magasin):
+    polices = glyphes.charger_polices_tpc(os.path.join(RACINE, "polices"))
+
+    def nom_aerodrome(n):
+        return glyphes.nom_aerodrome_tpc(polices, n)
+
+    lire(edition_aerodrome(tmp_path / "a", "B\u1ea5 Nord"), magasin, habit="tpc", nom_aerodrome=nom_aerodrome)
+    assert [(p["aerodrome"], p["nom"]) for _, p, _ in magasin.entites("pistes")] == [("B\u1ea5 Nord", "BA NORD")]
+    autre = Magasin(str(tmp_path / "autre.sqlite"))
+    try:
+        with pytest.raises(dcs.DcsErreur, match="l'aérodrome 'Piste \u10e1'"):
+            lire(edition_aerodrome(tmp_path / "b", "Piste \u10e1"), autre, habit="tpc", nom_aerodrome=nom_aerodrome)
+    finally:
+        autre.fermer()
+
+
+def test_verifier_exige_les_plages_de_jost_pour_les_aerodromes(carte, tmp_path):
+    copie = str(tmp_path / "carte")
+    shutil.copytree(carte, copie)
+    os.remove(os.path.join(copie, "glyphs", glyphes.PILE_AERO_TPC, "0-255.pbf"))
+    ok, res = controles(copie, journal=lambda *a: None)
+    assert not ok
+    assert any("PISTE NORD" in e and "plage de glyphes 0-255" in e for e in res["echecs"]), res["echecs"]
+
+
+# ---------------------------------------------------------------------- la progression, les bâtiments
+def test_les_couches_calculees_une_fois_disent_leur_progression(magasin):
+    ranger(magasin, maisons(0, 0, 800, 800))
+    magasin.ajouter("pistes", "p1", {"aerodrome": "Piste Nord"}, box(CX, CY, CX + 2000 * PAS_SOL, CY + 45 * PAS_SOL))
+    vus = []
+
+    def progres(nom, n, total):
+        assert 1 <= n <= total, nom
+        vus.append(nom)
+
+    class Pyramide:                                       # aucun relief : les aérodromes n'ont pas d'altitude
+        class g:
+            @staticmethod
+            def niveau(z):
+                return 0, 0, 0, 0
+
+    tpc.villes(magasin, EM_VILLES, True, progres)
+    assert {"villes : bâtiments", "villes : densité", "villes : contours"} <= set(vus)
+    tpc.aerodromes(magasin, EM_VILLES, Pyramide(), progres)
+    tpc.graticule(EM_VILLES, progres)
+    em_wgs = box(35.9, 35.3, 36.1, 35.5)
+    tpc.grille_utm(EM_VILLES, em_wgs, progres)
+    assert {"aérodromes", "graticule", "grille UTM"} <= set(vus)
+
+
+@pytest.mark.parametrize("b,zooms,lus", [((9, 10), [9, 10], False), ((11, 12), [11, 12], True), ((13, 14), [13, 14], True),
+                                         ((11, 12), [], False)])
+def test_les_batiments_ne_se_lisent_qu_aux_zooms_qui_les_montrent(magasin, b, zooms, lus):
+    ranger(magasin, maisons(0, 0, 200, 200))
+    demandes = []
+
+    class Espion:
+        def entites(self, couche, zone=None):
+            demandes.append(couche)
+            return magasin.entites(couche, zone)
+
+    class Contexte:
+        em = EM_VILLES
+        magasin = Espion()
+
+    tpc.produire_entites(Contexte(), b, zooms, None, None, mvt.Collecteur())
+    assert ("batiments" in demandes) == lus
+    assert "routes" in demandes

@@ -204,6 +204,7 @@ def controles(dossier, journal=print):
         echec("manifeste.json : habit inconnu : %r" % (habit,))
     tpc = habit == "tpc"
     piles_noms = glyphes.PILES_NOMS_TPC if tpc else (glyphes.NOM_PILE,)
+    aerodromes = set()                          # habit `tpc` : les noms de la couche `ad`, écrits avec une autre pile
     for z, x, y, data in lire_tuiles(chemin_fond):
         n_tuiles += 1
         bt = box(*merc.bornes_tuile(z, x, y))
@@ -216,6 +217,8 @@ def controles(dossier, journal=print):
         for nom, couche in t.items():
             for feat in couche["features"]:
                 p = feat["properties"]
+                if tpc and nom == "ad":
+                    aerodromes.add(p.get("n", ""))
                 if "place" in p:
                     if nom != "lieux" or p["place"] not in compte:
                         echec("entité place=%r dans la couche %s (tuile %d/%d/%d)" % (p["place"], nom, z, x, y))
@@ -258,6 +261,12 @@ def controles(dossier, journal=print):
                     if not os.path.isfile(f):
                         echec("le nom %r demande la plage de glyphes %d-%d, absente de la pile %s"
                               % (nom, debut, debut + 255, pile))
+    for nom in sorted(aerodromes):
+        for debut in sorted({ord(c) // 256 * 256 for c in nom}):
+            f = os.path.join(dossier, "glyphs", glyphes.PILE_AERO_TPC, "%d-%d.pbf" % (debut, debut + 255))
+            if not os.path.isfile(f):
+                echec("l'aérodrome %r demande la plage de glyphes %d-%d, absente de la pile %s"
+                      % (nom, debut, debut + 255, glyphes.PILE_AERO_TPC))
     journal("noms : %d villes et %d bourgs écrits, %d et %d tus (par classe : %s)"
             % (res["noms"]["city"]["ecrits"], res["noms"]["town"]["ecrits"], res["noms"]["city"]["tus"],
                res["noms"]["town"]["tus"], json.dumps(res["noms"], sort_keys=True)))

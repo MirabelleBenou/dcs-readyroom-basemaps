@@ -511,12 +511,13 @@ def lire_facultatif(dossier, nom, magasin, emprise_merc, ed, garder):
 
 
 def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, journal=print, seuil=None, regle_noms=None,
-                 habit=None):
+                 habit=None, nom_aerodrome=None):
     """Contrôle l'édition extraite dans `dossier` et la range dans `magasin` (couches eau, cours_eau, forets, localites,
     lieux, routes, rail, pistes). `regle_noms` : la clé `noms` du descripteur, ou None. Rend une `Edition`. Toute faute : `DcsErreur`, avant que rien ne se fabrique.
     `habit` = `tpc` : la mer va aussi au magasin, les lignes électriques et les bâtiments s'y rangent (couches `elec` et
     `batiments`), les pistes gardent leur aérodrome et leur longueur, les noms portent un `rang` et les villes s'écrivent en
-    capitales. Sans lui, rien ne change."""
+    capitales ; `nom_aerodrome(nom)` rend le nom d'aérodrome tel qu'il s'écrira, ou None, et la lecture refuse. Sans `habit`,
+    rien ne change."""
     tpc = habit == HABIT_TPC
     m = charger_manifeste(dossier)
     attendus = controler_fichiers(dossier, m)
@@ -572,6 +573,11 @@ def lire_edition(dossier, magasin, emprise_merc, villes_controle, couvre=None, j
                 p = {"t": "lac"}
             if tpc and couche == "pistes":
                 p = {"aerodrome": props["aerodrome"].strip()}
+                if nom_aerodrome is not None:
+                    p["nom"] = nom_aerodrome(p["aerodrome"])
+                    if p["nom"] is None:
+                        raise DcsErreur("édition : pistes.geojson.gz : l'aérodrome %r : son nom porte un caractère que la "
+                                        "police n'a pas, même sans son accent" % (p["aerodrome"],))
                 longueur = props.get("longueur_m")
                 if isinstance(longueur, (int, float)) and not isinstance(longueur, bool) and math.isfinite(longueur):
                     p["longueur_m"] = longueur

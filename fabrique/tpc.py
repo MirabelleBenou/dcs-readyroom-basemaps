@@ -194,6 +194,10 @@ def densite_baties(bx, by, aire, pas, taille=MORCEAU):
     return morceaux, champ
 
 
+PAQUET_BATIMENTS = 50000                 # une ligne de progression à chaque paquet de bâtiments lus
+PAQUET_CONTOURS = 200                    # idem, de contours de villes finis
+
+
 def finir_ville(p, pas_sol):
     """Un contour de ville : les petits trous bouchés, la ville trop petite écartée, le trait simplifié. Rend
     [(polygone, km2)] ; `pas_sol` : mètres Mercator pour un mètre au sol (au milieu de l'emprise)."""
@@ -207,10 +211,13 @@ def finir_ville(p, pas_sol):
     return [(r, round(surface_sol_km2(r), 2)) for r in _polygones(q)]
 
 
-def batiments_du_magasin(magasin):
+def batiments_du_magasin(magasin, progres=None):
     """(bx, by, aire au sol en m2) de chaque bâtiment du magasin : le centre est la moyenne de ses sommets."""
     xs, ys, aires = [], [], []
-    for _, _, g in magasin.entites("batiments"):
+    total = magasin.compte("batiments") if progres is not None else 0
+    for k, (_, _, g) in enumerate(magasin.entites("batiments"), 1):
+        if progres is not None and (k % PAQUET_BATIMENTS == 0 or k == total):
+            progres("villes : bâtiments", k, total)
         for p in _polygones(g):
             c = shapely.get_coordinates(p.exterior)[:-1]
             x, y = float(c[:, 0].mean()), float(c[:, 1].mean())
@@ -220,23 +227,34 @@ def batiments_du_magasin(magasin):
     return np.asarray(xs), np.asarray(ys), np.asarray(aires)
 
 
-def villes(magasin, em, avec_batiments):
+def villes(magasin, em, avec_batiments, progres=None):
     """Les villes : [(polygone, km2)]. Des bâtiments ; sans eux, des agglomérations de l'édition, aux mêmes seuils."""
     coslat = math.cos(math.radians(latitude_milieu(em)))
     pas_sol = 1.0 / coslat
     out = []
     if avec_batiments:
         pas = CELLULE_VILLE_M * pas_sol
-        bx, by, aire = batiments_du_magasin(magasin)
+        bx, by, aire = batiments_du_magasin(magasin, progres)
         if len(bx):
             morceaux, champ = densite_baties(bx, by, aire, pas)
             del bx, by, aire
-            for p in polygones_par_morceaux(champ, morceaux, pas, SEUIL_DENSITE):
-                out.extend(finir_ville(p, pas_sol))
+            fait = [0]
+
+            def champ_suivi(i0, j0, n):
+                fait[0] += 1
+                if progres is not None:
+                    progres("villes : densité", fait[0], len(morceaux))
+                return champ(i0, j0, n)
+
+            contours = polygones_par_morceaux(champ_suivi, morceaux, pas, SEUIL_DENSITE)
+        else:
+            contours = []
     else:
-        for _, _, g in magasin.entites("localites"):
-            for p in _polygones(g):
-                out.extend(finir_ville(p, pas_sol))
+        contours = [p for _, _, g in magasin.entites("localites") for p in _polygones(g)]
+    for k, p in enumerate(contours, 1):
+        if progres is not None and (k % PAQUET_CONTOURS == 0 or k == len(contours)):
+            progres("villes : contours", k, len(contours))
+        out.extend(finir_ville(p, pas_sol))
     return out
 
 
@@ -508,22 +526,24 @@ def _grand_cote(p):
     return float(np.hypot(*v)), math.degrees(math.atan2(v[0], v[1])) % 180.0
 
 
-def aerodromes(magasin, em, pyr):
+def aerodromes(magasin, em, pyr, progres=None):
     """Un disque et un point par aérodrome, sur sa plus longue piste : [(disque, point, propriétés)]."""
     pistes = {}
     for ident, props, g in magasin.entites("pistes"):
         for p in _polygones(g):
             cote, cap = _grand_cote(p)
             longueur = props.get("longueur_m", cote * _echelle(p.centroid.y))
-            pistes.setdefault(props["aerodrome"], []).append((-longueur, ident, p, cap))
+            pistes.setdefault(props["aerodrome"], []).append((-longueur, ident, p, cap, props.get("nom")))
     out = []
-    for nom in sorted(pistes):
-        longueur, _, p, cap = min(pistes[nom], key=lambda t: (t[0], t[1]))
+    for k, nom in enumerate(sorted(pistes), 1):
+        if progres is not None:
+            progres("aérodromes", k, len(pistes))
+        longueur, _, p, cap, ecrit = min(pistes[nom], key=lambda t: (t[0], t[1]))
         c = p.centroid
         rayon = DISQUE_DIAMETRE_FT / 2 / PIED / _echelle(c.y)
         a = np.linspace(0.0, 2 * math.pi, 72, endpoint=False)
         disque = Polygon(np.column_stack([c.x + rayon * np.sin(a), c.y + rayon * np.cos(a)]))
-        props = {"n": nom.upper(), "l": int(round(-longueur * PIED / 100.0)), "cap": round(cap, 1)}
+        props = {"n": ecrit or nom.upper(), "l": int(round(-longueur * PIED / 100.0)), "cap": round(cap, 1)}
         niveau = terrain.Z_GRILLE
         px = merc.pixel(niveau)
         gx = int((c.x + merc.DEMI_MONDE) // px)
@@ -550,7 +570,7 @@ def etiquette_longitude(lon):
     return _demi_degres(lon) + ("E" if lon >= 0 else "W")
 
 
-def graticule(em):
+def graticule(em, progres=None):
     """(lignes, graduations, étiquettes) : les parallèles et les méridiens tous les 30', une graduation à chaque minute (plus
     longue à 5 et à 10), une étiquette de latitude et une de longitude à chaque croisement."""
     lon0, lat0 = (float(v) for v in merc.merc_vers_lonlat(em.bounds[0], em.bounds[1]))
@@ -566,13 +586,18 @@ def graticule(em):
     meridiens = [k / 2 for k in range(int(math.ceil(lon0 * 2)), int(math.floor(lon1 * 2)) + 1)]
     paralleles = [k / 2 for k in range(int(math.ceil(lat0 * 2)), int(math.floor(lat1 * 2)) + 1)]
     lignes, ticks, etiquettes = [], [], []
-    for lon in meridiens:
+    total = len(meridiens) + len(paralleles)
+    for k, lon in enumerate(meridiens, 1):
+        if progres is not None:
+            progres("graticule", k, total)
         lignes.append(LineString([xy(lon, lat0), xy(lon, lat1)]))
         for m in range(int(math.ceil(lat0 * 60)), int(math.floor(lat1 * 60)) + 1):
             x, y = xy(lon, m / 60)
             t = demi(m) / merc.echelle_sol(m / 60)
             ticks.append(LineString([(x - t, y), (x + t, y)]))
-    for lat in paralleles:
+    for k, lat in enumerate(paralleles, len(meridiens) + 1):
+        if progres is not None:
+            progres("graticule", k, total)
         lignes.append(LineString([xy(lon0, lat), xy(lon1, lat)]))
         for m in range(int(math.ceil(lon0 * 60)), int(math.floor(lon1 * 60)) + 1):
             x, y = xy(m / 60, lat)
@@ -585,11 +610,14 @@ def graticule(em):
     return lignes, ticks, etiquettes
 
 
-def grille_utm(em, em_wgs):
+def grille_utm(em, em_wgs, progres=None):
     """([(ligne, c)], [(point, deux lettres)]) : la grille UTM de 10 km (`c` = 1 sur celle de 100 km) et les lettres de
     chaque carré de 100 km à 7 km de chacun de ses coins ; fuseaux et lettres comme `grille.py`."""
     lignes, points = [], []
-    for zone, partie in mgrs.parties_par_fuseau(em, em_wgs):
+    parties = list(mgrs.parties_par_fuseau(em, em_wgs))
+    for k, (zone, partie) in enumerate(parties, 1):
+        if progres is not None:
+            progres("grille UTM", k, len(parties))
         vers_utm = Transformer.from_crs(3857, mgrs.epsg_fuseau(zone), always_xy=True)
         vers_merc = Transformer.from_crs(mgrs.epsg_fuseau(zone), 3857, always_xy=True)
         bords = [vers_utm.transform(*np.asarray(p.segmentize(5000.0).exterior.coords).T) for p in _polygones(partie)]
@@ -627,7 +655,7 @@ def preparer(magasin, em, em_wgs, pyr, dossier_relief, mer, avec_batiments, jour
         for k, (g, props) in enumerate(elements):
             magasin.ajouter(couche, "%07d" % k, props, g)
 
-    v = villes(magasin, em, avec_batiments)
+    v = villes(magasin, em, avec_batiments, progres)
     ranger("villes", [(p, {"km2": km2}) for p, km2 in v])
     fait("villes : %d (%s)" % (len(v), "des bâtiments" if avec_batiments else "des agglomérations"))
     del v
@@ -641,14 +669,14 @@ def preparer(magasin, em, em_wgs, pyr, dossier_relief, mer, avec_batiments, jour
     s = altitudes_de_securite(em, dossier_relief, mer, progres)
     ranger("mef", [(p, {"g": str(g), "p": str(d)}) for p, g, d in s])
     fait("altitudes de sécurité : %d carreaux" % len(s))
-    a = aerodromes(magasin, em, pyr)
+    a = aerodromes(magasin, em, pyr, progres)
     ranger("disques", [(d, {}) for d, _, _ in a if shapely.intersects(em, d)])
     ranger("ad", [(p, props) for _, p, props in a if shapely.contains(em, p)])
-    lignes, ticks, etiquettes = graticule(em)
+    lignes, ticks, etiquettes = graticule(em, progres)
     ranger("grat", [(g, {}) for g in lignes if shapely.intersects(em, g)])
     ranger("ticks", [(g, {}) for g in ticks if shapely.intersects(em, g)])
     ranger("gratl", [(p, props) for p, props in etiquettes if shapely.contains(em, p)])
-    u, ul = grille_utm(em, em_wgs)
+    u, ul = grille_utm(em, em_wgs, progres)
     ranger("utm", [(g, {"c": k}) for g, k in u])
     ranger("utml", [(p, {"n": n}) for p, n in ul if shapely.contains(em, p)])
     fait("aérodromes (%d), graticule, grille UTM" % len(a))
@@ -693,14 +721,17 @@ def _proprietes(couche, props):
 
 def produire_entites(ctx, b, zooms, zone, bloc, coll):
     for couche in ENTITES:
+        if couche == "batiments" and not zooms_de(couche, {}, zooms):
+            continue                                    # aucun zoom ne les montre : ils ne se lisent même pas
         for ident, props, g in ctx.magasin.entites(couche, zone):
             zs = zooms_de(couche, props, zooms)
             if not zs:
                 continue
             for k, gg in enumerate(geometries(couche, g, b, ctx.em)):
-                # une petite géométrie se coupe directement à chaque tuile ; une grande descend du zoom 5 : mêmes tuiles
+                # une petite géométrie se coupe directement à chaque tuile ; une grande descend du zoom 5. Le seuil se
+                # calcule sur la bande, pas sur `zs` que le zoom pivot réduit : le choix ne dépend pas du découpage en blocs
                 x0, y0, x1, y1 = gg.bounds
-                petit = max(x1 - x0, y1 - y0) < 2 * (2 * merc.DEMI_MONDE / 2 ** max(zs))
+                petit = max(x1 - x0, y1 - y0) < 2 * (2 * merc.DEMI_MONDE / 2 ** b[1])
                 ranger = mvt.repartir_morceau if petit else mvt.repartir
                 ranger(coll, couche, "%s|%06d" % (ident, k), gg, _proprietes(couche, props), zs, bloc)
 
@@ -802,26 +833,44 @@ def classe_teinte(ft):
     return classe
 
 
-def teintes(champ, zone, traits):
+def _hors_des_boucles(face, point, boucles, arbre):
+    """(géométrie, point) pour classer la face : `point` est dans la face ; s'il tombe dans une boucle écartée, la face privée
+    des boucles qui la touchent (son plus grand morceau) et un point de ce reste. Une boucle écartée n'a pas de courbe : elle
+    ne découpe pas les faces, et ne doit pas non plus leur donner sa teinte."""
+    if arbre is None or not len(arbre.query(point, predicate="within")):
+        return face, point
+    ks = np.sort(arbre.query(face, predicate="intersects"))
+    reste = _polygones(face.difference(shapely.union_all([boucles[k] for k in ks])))
+    if not reste:                                   # rien de la face hors des boucles : elle se classe comme elle est
+        return face, point
+    libre = max(reste, key=lambda p: p.area)
+    return libre, libre.representative_point()
+
+
+def teintes(champ, zone, traits, ecartees=()):
     """Les teintes de la zone : ses faces découpées par les courbes des bords (`traits`, celles-là mêmes qui se dessinent),
-    classées par le champ. {classe: géométrie}."""
+    classées par le champ, en un point hors des petites boucles `ecartees` de ces niveaux (des anneaux de points).
+    {classe: géométrie}."""
     if traits:
         reseau = shapely.union_all(list(_lignes(zone.boundary)) + traits, grid_size=PRECISION_TEINTES)
         faces = _polygones(shapely.polygonize(list(_lignes(reseau))))
     else:
         faces = _polygones(zone)
     shapely.prepare(zone)
+    boucles = [p for a in ecartees for p in _polygones(shapely.make_valid(Polygon(a)))]
+    arbre = shapely.STRtree(boucles) if boucles else None
     par_classe = {}
     for f in faces:
-        p = f.representative_point()
+        g, p = _hors_des_boucles(f, f.representative_point(), boucles, arbre)
         if not zone.contains(p):
             continue
         v = champ.valeur(p.x, p.y)
-        if min(abs(v - n) for n in NIVEAUX_TEINTES) < 60.0 and f.area > champ.pas ** 2:
+        if min(abs(v - n) for n in NIVEAUX_TEINTES) < 60.0 and g.area > champ.pas ** 2:
             # près d'un bord : le point le plus loin du contour de la face tranche
-            c = shapely.maximum_inscribed_circle(f, champ.pas / 4)
-            q = shapely.get_coordinates(c)[0]
-            v = champ.valeur(float(q[0]), float(q[1]))
+            c = shapely.maximum_inscribed_circle(g, champ.pas / 4)
+            q = Point(shapely.get_coordinates(c)[0])
+            q = _hors_des_boucles(g, q, boucles, arbre)[1]
+            v = champ.valeur(q.x, q.y)
         classe = classe_teinte(v)
         if classe is not None:
             par_classe.setdefault(classe, []).append(f)
@@ -835,7 +884,7 @@ def fragments(champ, b, zone, cle, coslat):
     hors = champ.hors_terrain()
     terre = zone if hors is None else zone.difference(hors)
     shapely.prepare(zone)
-    traits = []
+    traits, ecartees = [], []
     for ft in niveaux_courbes(b, champ.altitude_max):
         mini = boucle_min(ft, b, coslat)
         lst = champ.lignes(ft)
@@ -844,6 +893,8 @@ def fragments(champ, b, zone, cle, coslat):
         for c in lst:
             ligne = LineString(c)
             if np.array_equal(c[0], c[-1]) and ligne.length < mini:
+                if ft in NIVEAUX_TEINTES and len(c) >= 4:
+                    ecartees.append(c)
                 continue
             if not zone.intersects(ligne):
                 continue
@@ -857,7 +908,7 @@ def fragments(champ, b, zone, cle, coslat):
                 for g in visibles:
                     out.append(("courbes", "%s|%05d|%06d" % (cle, ft, k), g, {"ft": ft, "r": rang_courbe(ft)}, ft))
                     k += 1
-    for classe, g in teintes(champ, zone, traits).items():
+    for classe, g in teintes(champ, zone, traits, ecartees).items():
         if hors is not None:
             g = g.intersection(terre)
         for k, p in enumerate(_polygones(g)):

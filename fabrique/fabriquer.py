@@ -276,7 +276,9 @@ def _fabriquer(chemin_emprise, em_wgs, fichiers_osm, cache_relief, tmp, travail,
         if dcs is not None:
             progres.etape("lecture de l'édition des couches de DCS World")
             edition = dcsmod.lire_edition(dcs["edition_dossier"], mg, em, dcs["villes_controle"], couvre=couvre, journal=journal,
-                                          regle_noms=dcs.get("noms"), habit=habit)
+                                          regle_noms=dcs.get("noms"), habit=habit,
+                                          nom_aerodrome=None if habit is None else
+                                          lambda n: glyphes.nom_aerodrome_tpc(polices, n))
             chrono.etape("édition %s lue dans le magasin (%s)" % (edition.nom, ", ".join(
                 "%s=%d" % (c, mg.compte(c)) for c in entites if mg.compte(c))))
         grille = terrain.Grille(em.bounds)
