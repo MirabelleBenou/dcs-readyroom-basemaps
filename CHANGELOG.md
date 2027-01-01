@@ -11,6 +11,12 @@ Each release is a GitHub release tagged `BM-V<major>.<minor>.<patch>`; releases 
 
 A built basemap names the exact commit of the factory in its `manifeste.json`; there is no build number.
 
+## Unreleased
+
+### Added
+- A second map style for theatres drawn from DCS World data: a military low-level flying chart, in the manner of the 1:500,000 Tactical Pilotage Charts. Elevation tints and contours in feet, town shapes drawn from the buildings of the game, power lines, airfields with runway length and elevation, spot heights, safety altitudes, latitude and longitude graticule and UTM grid. A descriptor asks for it with `"habit": "tpc"`. The paper map does not change.
+- Editions of map layers in the `couches-dcs-v1.5` format are read, next to the earlier ones; their optional power lines and building footprints are drawn by the new style only.
+
 ## BM-V0.7.0 — 2027-01-01
 
 ### Added

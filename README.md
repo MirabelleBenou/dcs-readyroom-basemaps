@@ -4,7 +4,8 @@
 
 A basemap factory for DCS World theatres. From an extent, OpenStreetMap extracts and the Copernicus DEM tiles it
 produces a **servable folder**: vector tiles and shaded-relief tiles (PMTiles), two MapLibre GL styles (light and
-dark) that draw a hand-drawn "paper map" look, a sprite, glyphs, the licence notices and a build manifest.
+dark) that draw a hand-drawn "paper map" look, a sprite, glyphs, the licence notices and a build manifest. A theatre
+drawn from DCS World data can ask for a flying chart instead (see "The flying chart style").
 
 > ☕ **This tool is free and open source, and will stay that way.** If it helps you, you can [support the project on Ko-fi](https://ko-fi.com/mirabellebenou). A big thank you for your support!
 
@@ -49,8 +50,8 @@ python3.12 -m fabrique verifier ../out/
   not on the extent; disk use (work folder) grows with the extent.
 * `theatre` builds a whole theatre from its descriptor, unattended: see "Building a theatre" below.
 * `verifier` replays the checks on a produced folder: no village anywhere, the licence notices, the colour
-  saturation and colour syntax of both styles, that nothing lies outside the extent, that every glyph range the
-  styles can ask for exists, and how many names were written or left silent per class. It also checks the layout of
+  syntax of both styles and, for the paper map, their colour saturation, that nothing lies outside the extent, that
+  every glyph range the styles can ask for exists, and how many names were written or left silent per class. It also checks the layout of
   the folder: exactly `fond.pmtiles`, `relief.pmtiles`, `style-clair.json`, `style-sombre.json`, `sprite/`, `glyphs/`,
   `LICENCE.txt` and `manifeste.json` at the root, files in mode 644, folders in 755, no symbolic link, relative
   addresses only (`pmtiles://./...`, `./...`, no `..` segment) for the sources, the sprite and the glyphs of both styles, and a
@@ -178,9 +179,9 @@ A theatre can be drawn from DCS World data instead: its descriptor then has a `d
 |---|---|
 | `fond.pmtiles` | vector tiles (MVT), zooms 5 to 14 |
 | `relief.pmtiles` | shaded relief, WebP 512 px tiles with alpha (ink on transparent), zooms 5 to 12 |
-| `style-clair.json`, `style-sombre.json` | the two themes; **the same tiles** |
+| `style-clair.json`, `style-sombre.json` | the two themes; **the same tiles** (the flying chart has one drawing, in both files) |
 | `sprite/` | `papier.json`, `papier.png`, `papier@2x.json`, `papier@2x.png` |
-| `glyphs/<fontstack>/<start>-<end>.pbf` | three stacks: `Special Elite,JetBrains Mono` (names; a glyph comes from Special Elite when it has it, else from JetBrains Mono), `JetBrains Mono` (grid) and `Special Elite`; ranges 0-255 to 1024-1279 plus the blocks that hold glyphs |
+| `glyphs/<fontstack>/<start>-<end>.pbf` | paper map, three stacks: `Special Elite,JetBrains Mono` (names; a glyph comes from Special Elite when it has it, else from JetBrains Mono), `JetBrains Mono` (grid) and `Special Elite`; ranges 0-255 to 1024-1279 plus the blocks that hold glyphs |
 | `LICENCE.txt` | the notices (one paragraph per source present in the manifest) |
 | `manifeste.json` | the inputs (path or address, size, sha256), tool versions, settings |
 
@@ -196,6 +197,49 @@ left silent per class.
 
 Builds are reproducible: the same inputs and the same tool versions give byte-identical tiles, styles, sprite and
 glyphs. The manifest carries the only date, in `fabrique_le`, outside the part used to compare two builds.
+
+## The flying chart style
+
+A theatre drawn from DCS World data can be drawn as a military low-level flying chart, in the manner of the 1:500,000
+Tactical Pilotage Charts: its descriptor adds `"habit": "tpc"` (the only value; it needs the `dcs` key). The produced
+folder holds the same files and the manifest says `habit`. What differs:
+
+* The edition of map layers may be in the `couches-dcs-v1.5` format, with two optional files,
+  `lignes_electriques.geojson.gz` (power lines) and `batiments.geojson.gz` (building footprints). The build log and the
+  manifest say which one is absent, and the chart is drawn without it; without buildings, town shapes come from the
+  built-up areas of the edition.
+* `style-clair.json` and `style-sombre.json` hold the same drawing (`tpc`, `tpc-sombre`): there is no night version yet.
+* `glyphs/` holds four stacks, `Archivo SemiBold`, `Archivo Medium`, `Archivo Medium Italic` and `Jost SemiBold`.
+* `relief.pmtiles` has a shading of its own, with no ink on flat ground.
+* Nothing is wobbled: lines are only simplified.
+
+Vector layers of `fond.pmtiles`, with their properties:
+
+| layer | content and properties |
+|---|---|
+| `teintes` | elevation tints; `a`: lower bound in feet (500, 1000, 2000, 5000, 9000) |
+| `courbes` | contours every 500 ft, and 250 ft; `ft`, and `r`: 2 for a multiple of 2000, 1 of 1000, else 0 |
+| `bois` | woods below 1000 ft |
+| `eau` | sea and lakes; `t`: `mer` or `lac` |
+| `cours_eau`, `routes`, `rail` | rivers, roads, railways |
+| `elec` | power lines |
+| `villes` | town shapes; `km2` |
+| `batiments` | building footprints, zooms 11 and up |
+| `pistes`, `disques` | runways, and an 8,000 ft disc around each airfield |
+| `ad` | one point per airfield; `n` name, `l` longest runway in hundreds of feet, `e` elevation in feet, `cap` runway heading |
+| `lieux` | cities and towns; `place`, `nom`, `rang` |
+| `cotes` | spot heights; `ft` |
+| `mef` | safety altitude of each 30' square; `g` thousands and `p` hundreds of feet |
+| `grat`, `ticks`, `gratl` | parallels and meridians every 30', minute ticks, labels (`n`, and `k`: `n` or `e`) |
+| `utm`, `utml` | 10 km UTM grid (`c`: 1 on a 100 km line) and the letters of the squares (`n`) |
+| `frontieres` | borders, from OpenStreetMap |
+
+Limits:
+
+* Safety altitudes count the terrain only, 200 ft above its highest point rounded up to the next 100 ft: no mast,
+  tower or power line. A square where part of the ground is unknown has no figure.
+* Only the routes of the power lines are surveyed: the pylons drawn along them are a motif, not their positions.
+* Building footprints, when the edition has them, were read on the F10 map tiles published by the DCS Olympus project.
 
 ## Loading a style
 
@@ -242,6 +286,6 @@ The workflow checks all of it, creates the release with its files, publishes it 
   provided under COPERNICUS by the European Union and ESA; all rights reserved (GLO-90 where GLO-30 is unavailable,
   with the same notice for WorldDEM-90). The exact notices are written into each build's `LICENCE.txt`.
 * Fonts, in `polices/` with their full licence texts: Special Elite (Apache License 2.0) and JetBrains Mono (SIL Open
-  Font License 1.1).
+  Font License 1.1) for the paper map; Archivo and Jost (SIL Open Font License 1.1) for the flying chart.
 * The code of this repository is under the MIT License (`LICENSE`).
 * Squadron Ready Room insignia: original artwork of the project; lettering from Oswald (SIL Open Font License 1.1), converted to outlines. The banner is in `brand/`, with the font licence (`brand/OFL-Oswald.txt`).
